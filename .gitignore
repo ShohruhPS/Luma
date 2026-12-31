@@ -1,0 +1,12 @@
+.DS_Store
+._*
+*.app/
+*.dmg
+*.dSYM/
+.build/
+DerivedData/
+*.xcuserstate
+.wrangler/
+.dev.vars*
+.env*
+node_modules/

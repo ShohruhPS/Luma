@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfbfd">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101014">
+  <title>Luma — A more useful MacBook notch</title>
+  <link rel="canonical" href="https://lumamac.pages.dev/">
+  <meta name="description" content="Control music, set timers, switch earbuds and share files from your MacBook notch. Luma is a free, open-source native app for Apple silicon Macs.">
+  <meta property="og:title" content="Luma — Bring your notch to life">
+  <meta property="og:description" content="Music, timers, earbuds and files within reach on your MacBook. Free and open source.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/ShohruhPS/Luma/main/website/luma.png">
+  <link rel="icon" type="image/png" href="luma.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="demo.js"></script>
+</head>
+<body id="home">
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="apple" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M17.1 12.6c0-2.8 2.3-4.1 2.4-4.2A5.3 5.3 0 0 0 15.4 6c-1.8-.2-3.4 1-4.2 1-.9 0-2.2-1-3.6-.9a5.6 5.6 0 0 0-4.8 3C.7 12.8 2.3 18.2 4.3 21c1 1.4 2 2.8 3.5 2.7 1.4-.1 2-.9 3.8-.9s2.3.9 3.9.9 2.6-1.4 3.6-2.8a12 12 0 0 0 1.6-3.3c-.1 0-3.6-1.4-3.6-5zM14.3 4.1A5.3 5.3 0 0 0 15.6.3a5.6 5.6 0 0 0-3.7 1.9 5 5 0 0 0-1.3 3.6 4.6 4.6 0 0 0 3.7-1.7z"/></symbol>
+  <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7a11.6 11.6 0 0 0-3.7 22.6c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.7.4-1.2.8-1.5-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11.4 11.4 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.8 1.2 3.1 0 4.5-2.7 5.5-5.3 5.8.5.4.8 1.1.8 2.1v3.2c0 .3.2.7.8.6A11.6 11.6 0 0 0 12 .7Z"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="music" viewBox="0 0 24 24"><path d="M8 17V5l12-2v12M8 9l12-2"/><ellipse cx="5" cy="18" rx="3" ry="2.6" fill="currentColor"/><ellipse cx="17" cy="16" rx="3" ry="2.6" fill="currentColor"/></symbol>
+  <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="8.5"/><path d="M12 5V2m-2.5 0h5M12 9v5l3 1.5m3-8 2-2"/></symbol>
+  <symbol id="buds" viewBox="0 0 24 24"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="2.5" y="12" width="5" height="9" rx="2.4"/><rect x="16.5" y="12" width="5" height="9" rx="2.4"/></symbol>
+  <symbol id="tray" viewBox="0 0 24 24"><path d="M2 13h6q.4 3 4 3t4-3h6M2 13l3.4-8h13.2l3.4 8v5q0 2-2 2H4q-2 0-2-2Z"/></symbol>
+  <symbol id="power" viewBox="0 0 24 24"><path d="M8 6H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2m7 5v2M13 3l-5 10h6l-5 8"/></symbol>
+  <symbol id="skip" viewBox="0 0 28 24"><path fill="currentColor" stroke="none" d="M2 4.5Q2 2.4 4 3.6l9 6.2V4.5q0-2.1 2-1L26 11q1.5 1 0 2L15 20.5q-2 1.1-2-1v-5.3l-9 6.2q-2 1.2-2-.9z"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M7.4 4v16m9.2-16v16" stroke-linecap="round" stroke-width="5.3"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 3.5q0-2.2 2-1L21 11q1.6 1 0 2L8 21.5q-2 1.2-2-1z" fill="currentColor" stroke="none"/></symbol>
+</svg>
+<header>
+  <a class="brand" href="#home"><img src="luma.png" width="42" height="42" alt="">Luma</a>
+  <nav aria-label="Main">
+    <a href="#features">Demo</a>
+    <a class="feedback-link" href="#feedback">Feedback</a>
+    <a href="#faq">FAQ</a>
+    <a class="github" href="https://github.com/ShohruhPS/Luma"><svg><use href="#github"/></svg>GitHub<svg class="external"><use href="#arrow"/></svg></a>
+  </nav>
+</header>
+<main>
+  <section class="hero">
+    <a class="release" href="#new"><i></i>Luma 1.0 is here <span>›</span></a>
+    <h1>Bring your notch <em>to life.</em></h1>
+    <p>Hover for a peek. Click for music, timers, and files. Move away to tuck it all back.</p>
+    <a class="download" href="https://github.com/ShohruhPS/Luma/releases/download/v1.0/Luma-1.0.dmg"><svg><use href="#apple"/></svg>Download for Mac</a>
+    <div class="requirements">Free &amp; open source <b>·</b> Apple silicon <b>·</b> macOS 15+</div>
+    <div class="trust"><a class="source" href="https://github.com/ShohruhPS/Luma/tree/v1.0"><svg aria-hidden="true"><use href="#github"/></svg>Inspect the full source</a><a class="signing" href="#install">No Developer ID or notarization</a></div>
+  </section>
+  <section id="features" aria-label="Try Luma’s features">
+    <div class="device">
+      <div class="screen">
+        <div class="wallpaper" aria-hidden="true"></div>
+        <div class="menu" aria-hidden="true">
+          <div><svg><use href="#apple"/></svg><strong>Finder</strong><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span></div>
+          <div>
+            <svg class="charge" viewBox="0 0 30 16"><rect x="1" y="2" width="24" height="12" rx="3.5" stroke-width="1.2" opacity=".85"/><rect x="3" y="4" width="19" height="8" rx="1.5" fill="currentColor" stroke="none"/><path d="M27.5 6v4"/></svg>
+            <svg viewBox="0 0 24 24" class="wifi"><path d="M2 8Q12-1 22 8M5.5 12q6.5-6 13 0M9 16q3-3 6 0M12 20h.01" stroke-width="3"/></svg>
+            <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m16 16 6 6" stroke-width="2.6"/></svg>
+            <svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="4"/><circle cx="6" cy="6" r="2" fill="currentColor" stroke="none"/><rect x="2" y="14" width="20" height="8" rx="4" fill="currentColor"/><circle cx="18" cy="18" r="2.8" fill="#343461" stroke="none"/></svg>
+            <span>Mon 9:41 AM</span>
+          </div>
+        </div>
+        <div class="stage">
+        <div id="island" data-mode="music">
+          <button class="toggle" aria-label="Collapse notch" aria-expanded="true" title="Collapse notch">
+            <svg aria-hidden="true"><use href="#music"/></svg><span id="tiny-state"></span>
+          </button>
+          <img class="cover" src="currents.jpg" width="57" height="57" alt="Currents album cover">
+          <svg class="eq" aria-hidden="true" viewBox="0 0 20 24" width="20" height="24">
+            <rect x="1" y="7" width="3" height="10" rx="1.5"/>
+            <rect x="6" y="2" width="3" height="20" rx="1.5"/>
+            <rect x="11" y="5" width="3" height="14" rx="1.5"/>
+            <rect x="16" y="8" width="3" height="8" rx="1.5"/>
+          </svg>
+          <div class="panel" id="music-panel">
+            <div class="track"><div class="track-title"><strong id="song">Let It Happen</strong><span id="artist">Tame Impala</span></div><a class="spotify" href="https://open.spotify.com/album/79dL7FLiJFOO0EoehUHQBv" target="_blank" rel="noopener" title="Open Currents on Spotify"><img src="spotify.png" alt="Open Currents on Spotify" width="32" height="32"></a></div>
+            <label class="progress"><span id="time">1:25</span><input type="range" min="0" max="467" value="85" aria-label="Track position"><span id="left">−6:22</span></label>
+            <div class="transport">
+              <button data-jump="timer" aria-label="Open timer"><svg><use href="#timer"/></svg></button>
+              <button id="prev" aria-label="Previous track"><svg><use href="#skip"/></svg></button>
+              <button id="playback" aria-label="Pause"><svg><use href="#pause"/></svg></button>
+              <button id="next" aria-label="Next track"><svg><use href="#skip"/></svg></button>
+              <button data-jump="buds" aria-label="Open earbuds"><svg><use href="#buds"/></svg></button>
+            </div>
+          </div>
+          <div class="panel" id="timer-panel" hidden>
+            <div class="panel-name"><svg><use href="#timer"/></svg>Timer</div>
+            <div class="setting"><button id="minus" aria-label="One minute less">−</button><strong id="clock">25 min</strong><button id="plus" aria-label="One minute more">+</button></div>
+            <div class="actions"><button id="reset">Reset</button><button id="start">Start</button></div>
+          </div>
+          <div class="panel" id="buds-panel" hidden>
+            <div class="panel-name">Earbuds</div>
+            <div class="accessory"><div class="pair" role="img" aria-label="Second-generation AirPods"></div><div><strong>AirPods (2nd gen)</strong><div id="levels">L 98% &nbsp; R 100% &nbsp; Case 74%</div></div></div>
+            <button id="connect" class="pill">Disconnect</button>
+          </div>
+          <div class="panel" id="tray-panel" hidden>
+            <div class="panel-name">File Shelf</div>
+            <div class="files"><div><i></i>Alpine.jpg</div><div><i></i>Ideas.txt</div><div><i></i>Brief.pdf</div></div>
+          </div>
+          <div class="panel" id="power-panel" hidden><svg><use href="#power"/></svg><strong>84%</strong></div>
+        </div>
+        <div class="session" aria-hidden="true"><svg viewBox="0 0 32 32"><rect x="7" y="13" width="18" height="15" rx="4" fill="currentColor"/><path d="M10 13V9a6 6 0 1 1 12 0v4" stroke-width="3"/></svg></div>
+        <svg class="pointer" viewBox="0 0 24 30" aria-hidden="true"><path d="M3 2 21 18 13 18 17 26 12 28 8 20 3 25Z" fill="black" stroke="white"/></svg>
+        </div>
+        <button id="tour" hidden aria-label="Pause notch demo" title="Pause notch demo">
+          <svg aria-hidden="true"><use href="#pause"/></svg><span>Hover to peek</span>
+        </button>
+      </div>
+    </div>
+    <div class="chooser" role="group" aria-label="Preview a feature">
+      <button data-mode="music" aria-pressed="true"><svg><use href="#music"/></svg>Music</button>
+      <button data-mode="timer" aria-pressed="false"><svg><use href="#timer"/></svg>Timer</button>
+      <button data-mode="buds" aria-pressed="false"><svg><use href="#buds"/></svg>Earbuds</button>
+      <button data-mode="tray" aria-pressed="false"><svg><use href="#tray"/></svg>File Shelf</button>
+      <button data-mode="power" aria-pressed="false"><svg><use href="#power"/></svg>Battery</button>
+    </div>
+    <div class="description" aria-live="polite"><h2>Now playing</h2><p>Swipe across the track title or use the arrows to skip. Click the top edge to tuck the player away.</p></div>
+    <div class="preview-actions" role="group" aria-label="Try new notch effects">
+      <button id="glow" aria-pressed="true">Album glow</button>
+      <button id="lock-demo">Lock &amp; unlock</button>
+      <button id="fullscreen-demo" aria-pressed="false">Full screen</button>
+    </div>
+    <p class="demo-note">Interactive simulation · No audio, files or device access</p>
+  </section>
+  <section class="motion story">
+    <h2>From a glance to a full player.</h2>
+    <p>If you like the way Alcove brings the Dynamic Island to a Mac, Luma will feel familiar. It’s an independent, open-source take on the same idea, built in SwiftUI and AppKit.</p>
+    <div class="steps">
+      <article><div class="gesture peek" aria-hidden="true"><i></i></div><h3>Hover to peek</h3><p>The notch grows by 12 points across and 5 down. A light tap on a compatible trackpad tells you it’s ready. Turn haptics off anytime.</p></article>
+      <article><div class="gesture bloom" aria-hidden="true"><i></i></div><h3>Click to expand</h3><p>Album art curves around the camera as the player opens. The title, scrubber and controls follow in quick succession. Tap-to-click adds no extra vibration.</p></article>
+      <article><div class="gesture tuck" aria-hidden="true"><i></i></div><h3>Swipe to tuck</h3><p>The cover and bars tuck away in 130 ms on a desktop swipe. Command-Tab gives them a gentler 210 ms glide. They return together once the switch settles.</p></article>
+    </div>
+  </section>
+  <section class="changes story" id="new">
+    <div>
+      <h2>Meet Luma 1.0</h2>
+      <p>Music, timers and files, a click away.</p>
+      <a href="https://github.com/ShohruhPS/Luma/releases/tag/v1.0">Read the release notes ↗</a>
+    </div>
+    <div class="change-list">
+      <p><strong>Choose when it closes.</strong> In Settings → Motion and appearance, set Minimize delay from immediate to two seconds. Move back in to keep the player open.</p>
+      <p><strong>Follow the music.</strong> The album glow curves around the camera and fades with the controls. Swipe to another desktop and the cover and bars tuck away together, then glide back into place.</p>
+      <p><strong>Less work in the background.</strong> Luma reuses artwork and lets the trackpad listener rest when there’s nothing to tuck. Restore Defaults resets your preferences while keeping your timer and files.</p>
+    </div>
+  </section>
+  <section class="performance story">
+    <div>
+      <h2>Light on your Mac.</h2>
+      <p>Luma listens for changes in playback, power and connected devices. The panel stays the same size while the notch moves inside it. Only the visible shape responds to clicks.</p>
+      <p class="sample"><strong>About 26.4 MB including the media helper</strong>In a 30-second sample on a 10-core M5, Luma averaged 0.11% of one core. We skipped onboarding and paused update checks. Opening the player and using other features can use more. <a href="https://github.com/ShohruhPS/Luma/blob/v1.0/VERIFICATION.md">How we measured</a></p>
+    </div>
+    <div class="comparison">
+      <h3>Memory at light use</h3>
+      <dl>
+        <div><dt>Luma 1.0</dt><dd>~26.4 MB</dd></div>
+        <div><dt>Boring Notch</dt><dd>~60 MB</dd></div>
+        <div><dt>Alcove</dt><dd>~80 MB</dd></div>
+        <div><dt>NotchNook</dt><dd>~110 MB</dd></div>
+      </dl>
+      <p>Different tests on different Macs. <a href="https://brow-app.com/blog/best-macbook-notch-apps-2026">Brow’s idle estimates</a> for the other three apps come from an M3 Pro on macOS 15. Versions, settings and helper processes can change the results.</p>
+    </div>
+  </section>
+  <section id="faq">
+    <h2>Frequently asked questions</h2>
+    <details><summary>Will Luma work on my Mac?</summary><p>You’ll need an Apple silicon MacBook with a camera notch and macOS 15 or later. Luma uses the built-in display’s camera cutout to position the controls.</p></details>
+    <details><summary>Can I inspect Luma before installing?</summary><p>Yes. <a href="https://github.com/ShohruhPS/Luma/tree/v1.0">Read the full 1.0 source</a>, including the build script, tests and <a href="https://github.com/ShohruhPS/Luma/blob/v1.0/NOTICE.md">dependency credits</a>. The app also contains a source archive. In Finder, choose Show Package Contents, then open Contents → Resources → Luma-Source.zip.</p><p>If you prefer to run code you’ve reviewed yourself, <a href="https://github.com/ShohruhPS/Luma/tree/v1.0#build-from-source">build your own copy</a>. Reviewing a repository alone can’t verify a downloaded binary.</p></details>
+    <details id="install"><summary>How do I install Luma?</summary><p>Download the DMG, open it, and drag Luma to Applications. Launch Luma and click the capsule icon in the menu bar to open Settings.</p><p>The developer doesn’t currently have an Apple Developer ID certificate. Luma 1.0 uses an ad hoc signature and hasn’t been notarized by Apple. macOS may block the first launch. Review <a href="https://support.apple.com/en-us/102445">Apple’s guidance</a> before continuing, or <a href="https://github.com/ShohruhPS/Luma#build-from-source">build from source</a>.</p></details>
+    <details><summary>Will Luma keep my Mac awake?</summary><p>Luma lets macOS manage sleep. When the display sleeps, Luma stops its media helper, panel and hardware observers. When it wakes, they start again. Check the Preventing Sleep column in Activity Monitor’s Energy tab to see what’s keeping your Mac awake.</p></details>
+    <details><summary>Can I turn off individual effects?</summary><p>Open the capsule in the menu bar. Under Motion and appearance you can turn off artwork glow, the lock animation, tab tucking or desktop tucking independently. Full-screen hiding has its own switch.</p></details>
+    <details><summary>How do updates work?</summary><p>The public download uses Sparkle to check GitHub daily. Luma verifies the signed update feed and the downloaded package with its own update key. Apple Developer ID and notarization are separate. Change your update preferences in Settings. Local builds omit the updater.</p></details>
+    <details><summary>What can I do with the notch?</summary><p>Hover for a peek and click to expand. Switch tracks, start a timer, or manage paired earbuds. The Earbuds tab shows battery percentages for AirPods and other headsets when macOS reports them. Drag files to the notch to keep them in the temporary shelf or share them with AirDrop. You can also turn on Focus alerts and optional meeting reminders.</p></details>
+    <details><summary>Which music apps are supported?</summary><p>Luma uses the Mac’s Now Playing session, including players like Apple Music and Spotify. Apps that provide limited track details may show only their name and audio activity. Artwork, seeking, and playback controls depend on the player.</p></details>
+    <details><summary>What happens to my files and data?</summary><p>The shelf keeps temporary references on your Mac. Clearing it leaves the original files alone. AirDrop opens the macOS picker so you choose who receives them. Luma uses playback information without recording audio. Meeting reminders are off by default and require Calendar access.</p></details>
+    <details><summary>How was Luma made?</summary><p>AI assisted with the app’s code, testing and website production, including the preview wallpaper. The notch interactions run locally on your Mac. Luma takes inspiration from <a href="https://www.tryalcove.com/">Alcove</a> and adapts parts of <a href="https://github.com/ShohruhPS/Luma/blob/main/NOTICE.md">boring.notch and MediaRemoteAdapter</a>. Luma is an independent project.</p></details>
+    <details><summary>Is Luma really free?</summary><p>Yes. No subscription or account is required. Luma is open source under the GPL v3 license. You can <a href="https://github.com/ShohruhPS/Luma">inspect the code on GitHub</a>.</p></details>
+  </section>
+  <section id="feedback">
+    <h2>What would make Luma better?</h2>
+    <p>Send a private note to the developer. No name, email or account needed.</p>
+    <form id="feedback-form" method="post" action="/api/feedback">
+      <label for="message">Anonymous feedback</label>
+      <div class="ideas" role="group" aria-label="Suggest a feature">
+        <button type="button">Clipboard shelf</button><button type="button">Download progress</button><button type="button">Live lyrics</button>
+      </div>
+      <textarea id="message" name="message" placeholder="I wish the notch could…" required maxlength="1200" rows="4" aria-describedby="privacy"></textarea>
+      <input name="website" type="text" hidden tabindex="-1" autocomplete="off">
+      <div class="send"><span id="count">0 / 1200</span><button type="submit">Send feedback</button></div>
+      <p id="status" role="status"></p>
+      <p id="privacy">The inbox stores your note with a timestamp and message number. Cloudflare processes connection data to deliver it. Leave out personal details if you want to stay anonymous.</p>
+    </form>
+  </section>
+</main>
+<footer><a class="brand" href="#home"><img src="luma.png" width="32" height="32" alt="">Luma</a><span>Made with AI assistance</span><a href="https://github.com/ShohruhPS/Luma">GitHub</a><a href="https://github.com/ShohruhPS/Luma/releases/tag/v1.0">Release notes</a><a href="https://github.com/ShohruhPS/Luma/releases/download/v1.0/Luma-1.0.dmg">Download</a></footer>
+</body>
+</html>
