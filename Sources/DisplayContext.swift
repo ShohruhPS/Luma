@@ -1,13 +1,42 @@
 import AppKit
 import SwiftUI
 
+// Only consulted during a pending return. Window bounds can already match
+// their final positions while the compositor is still sliding the desktop.
+@MainActor
+struct SpaceAnimation {
+    private typealias Connection = @convention(c) () -> Int32
+    private typealias Query = @convention(c) (Int32, CFString) -> Bool
+    private static let library = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_LOCAL)
+    private static let query: Query? = {
+        guard let library,
+              let symbol = dlsym(library, "SLSManagedDisplayIsAnimating") else { return nil }
+        return unsafeBitCast(symbol, to: Query.self)
+    }()
+    private static let connection: Connection? = {
+        guard let library,
+              let symbol = dlsym(library, "SLSMainConnectionID") else { return nil }
+        return unsafeBitCast(symbol, to: Connection.self)
+    }()
+    private let uuid: CFString?
+
+    init(_ display: CGDirectDisplayID) {
+        uuid = CGDisplayCreateUUIDFromDisplayID(display).map { CFUUIDCreateString(nil, $0.takeRetainedValue()) }
+    }
+
+    func inProgress() -> Bool {
+        guard let query = Self.query, let connection = Self.connection, let uuid else { return false }
+        return query(connection(), uuid)
+    }
+}
+
 // Query only on desktop, foreground-app, presentation and display changes.
 // CG window geometry is in global points with a top-left origin.
 @MainActor
 enum FullScreenContext {
     nonisolated static func covers(_ window: CGRect, display: CGRect, cutout: CGFloat, presenting: Bool) -> Bool {
         let inset = window.minY - display.minY
-        let atTop = abs(inset) <= 1 || (presenting && abs(inset - cutout) <= 1)
+        let atTop = abs(inset) <= 1 || (presenting && abs(inset - cutout) < 0.5)
         return atTop && abs(display.minX - window.minX) <= 1 &&
             abs(display.maxX - window.maxX) <= 1 && abs(display.maxY - window.maxY) <= 1
     }
@@ -43,6 +72,7 @@ enum FullScreenContext {
         let frames = windows.lazy.compactMap { window -> CGRect? in
             guard window[kCGWindowOwnerPID as String] as? Int32 == pid,
                   window[kCGWindowLayer as String] as? Int == 0,
+                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary else { return nil }
             return CGRect(dictionaryRepresentation: bounds as CFDictionary)
         }

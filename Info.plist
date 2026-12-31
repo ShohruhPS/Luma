@@ -8,8 +8,8 @@
     <key>CFBundleName</key><string>Luma</string>
     <key>CFBundleIconFile</key><string>Luma.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>17</string>
+    <key>CFBundleShortVersionString</key><string>1.0.1</string>
+    <key>CFBundleVersion</key><string>19</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSBluetoothAlwaysUsageDescription</key><string>Luma uses Bluetooth to connect or disconnect the paired earphones you select.</string>
     <key>NSCalendarsFullAccessUsageDescription</key><string>Luma reads upcoming events to show a private reminder in the notch five minutes before they start. It does not edit calendars.</string>

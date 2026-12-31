@@ -73,6 +73,32 @@ extension Diagnostics {
         precondition(list == [item])
         let off = HeadphoneMonitor.records([["device_not_connected":[[item.name:raw]]]])
         precondition(EarphoneStore.list(HeadphoneMonitor.merged(off, with:[cached])).first?.levels.isEmpty == true)
+        var reads = 0
+        let fallback = HeadphoneMonitor.fillingMissingLevels(records) {
+            reads += 1
+            return [item.address:["Battery":80]]
+        }
+        precondition(reads == 1 && fallback.first?.headset?.levels.first?.1 == 80)
+        _ = HeadphoneMonitor.fillingMissingLevels(off + [cached]) { reads += 1; return [:] }
+        precondition(reads == 1)
+        let other = HeadphoneMonitor.fillingMissingLevels(records) { ["aabbccddeeff":["Battery":80]] }
+        precondition(other.first?.headset?.levels.isEmpty == true)
+        let store = EarphoneStore()
+        store.simulateLoading()
+        store.changed(item)
+        store.simulate(EarphoneStore.list(records))
+        precondition(store.current == item)
+        store.simulateLoading()
+        store.changed(off[0].headset!)
+        store.simulate([item])
+        precondition(store.current?.connected == false && store.current?.levels.isEmpty == true)
+        precondition(store.hasRetriedMissing == false)
+        store.simulate(EarphoneStore.list(records))
+        precondition(store.hasRetriedMissing == false)
+        store.simulate(EarphoneStore.list(records))
+        precondition(store.hasRetriedMissing == true)
+        store.changed(item)
+        precondition(store.hasRetriedMissing == false)
         let withZero = raw.merging(["device_batteryLevelSingle":"0%"]) { _, value in value }
         precondition(Headset.parse(item.name, withZero)?.levels.first?.1 == 0)
         for value in [0,25,50,75,100] {
@@ -82,6 +108,17 @@ extension Diagnostics {
             EarphoneStore.list(HeadphoneMonitor.report() ?? []).filter(\.connected).map { $0.levels.map(\.1) }
         }.value
         print("Connected headset percentages (no identifiers)",live)
+        let recovered = await Task.detached(priority: .utility) {
+            let empty = HeadphoneMonitor.bluetoothRecords().map { record in
+                var device = record.headset
+                device?.levels = []
+                return HeadphoneMonitor.Record(name: record.name, address: record.address,
+                    connected: record.connected, headset: device, earphones: true)
+            }
+            return HeadphoneMonitor.fillingMissingLevels(empty).filter(\.connected)
+                .map { $0.headset?.levels.map(\.1) ?? [] }
+        }.value
+        print("After clearing the in-process readings", recovered)
         model.present(.device(records[0].headset!))
         await wait(0.43)
         let taps = model.feedbackLog.count
@@ -181,6 +218,11 @@ extension Diagnostics {
             precondition(!card.playing && card.duration == 80 && card.elapsed == 18 && card.title == "Test song")
         }
         precondition(Track.resolved(states[1],output:"ru.keepcoder.Telegram").sourceOnly)
+        let webkit = Track(title: "Video", playing: false, sourceID: "com.apple.WebKit.GPU")
+        precondition(!Track.resolved(webkit, output: "com.apple.Safari").sourceOnly)
+        precondition(MediaController.fallbackDuration(name: "com.apple.Music.playerInfo", info: ["Total Time": 215000.0]) == 215)
+        precondition(MediaController.fallbackDuration(name: "com.spotify.client.PlaybackStateChanged", info: ["Duration": 215.0]) == 215)
+        precondition(MediaController.fallbackDuration(name: "com.spotify.client.PlaybackStateChanged", info: ["Duration": 215000.0]) == 215)
         print("Spotify pause passed with lingering output, stream stop, resume and Telegram takeover")
         var frames: [Track] = []
         let data = Data("""
@@ -257,6 +299,16 @@ extension Diagnostics {
         m.present(.meeting("Weekly design review",Date().addingTimeInterval(300)))
         await wait(0.55)
         report(c,"meeting")
+        let priorMeetings = m.preferences.meetings
+        m.preferences.meetings = true
+        m.expand()
+        m.present(.meeting("Deferred meeting", Date().addingTimeInterval(300)))
+        precondition(m.state == .open)
+        m.dismiss()
+        await wait(0.2)
+        precondition(m.notice == .meeting("Deferred meeting", m.notice.flatMap { if case .meeting(_, let d) = $0 { return d } else { return nil } } ?? .distantPast))
+        m.preferences.meetings = priorMeetings
+        m.clearDisabledAlerts()
         let items: [(String,Headset.Style,String)] = [("0x200F",.classic,"classic"),("0x2024",.pro,"pro"),
             ("0x201B",.modern,"modern"),("0x201F",.max,"max"),("0x2011",.buds,"buds")]
         for (pid,expected,label) in items {

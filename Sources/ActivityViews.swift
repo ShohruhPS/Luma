@@ -14,6 +14,7 @@ struct TimerSettings: View {
                 TextField("Minutes",text:$input).labelsHidden().frame(width:65)
                     .onSubmit { start() }
                     .onAppear { input = String(timer.minutes) }
+                    .onChange(of: timer.minutes) { _, value in input = String(value) }
                 Text("minutes")
                 Spacer()
                 Button("Start Timer") { start() }.disabled(!valid)

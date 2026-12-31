@@ -26,7 +26,7 @@ extension Diagnostics {
         precondition(control.suppressed && model.switchingSpace && !control.panel.isVisible)
         precondition(control.panel.ignoresMouseEvents && !control.contains(CGPoint(x:240,y:10)))
         control.setSuppressed(false)
-        await wait(0.75)
+        await wait(Motion.appSwitchDelay + 0.45)
         precondition(model.state == .live && control.panel.isVisible && control.panel.frame == frame)
         checkSize(control,g.size(.live,hovering:false))
         print("Full screen suppression, no pointer capture and animated return passed")

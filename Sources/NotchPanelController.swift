@@ -75,25 +75,39 @@ final class NotchPanelController {
     private var swipe = Swipe()
     private var entered = false
     private var gestureHeld = false
-    private enum Destination {
-        case waitingForSpace, application, arrived
+    private enum Transition {
+        case waitingForSpace, waitingForApp, spaceArrived, suppressed
 
         var delay: TimeInterval {
             switch self {
             case .waitingForSpace: Motion.desktopFallback
-            case .application: Motion.appSwitchDelay
-            case .arrived: Motion.desktopQuiet
+            case .waitingForApp: Motion.appSwitchDelay
+            case .spaceArrived: Motion.desktopQuiet
+            case .suppressed: Motion.desktopFallback
             }
         }
     }
-    private var destination = Destination.arrived
+    private var transition: Transition?
+    private var orderOutTask: Task<Void, Never>?
+    private var settleTask: Task<Void, Never>?
     private var destinationCheck: Task<Void, Never>?
-    private var pendingOrderOut: Task<Void, Never>?
-    private var tuckEnds = -Double.infinity
-    private var pendingReturn: Task<Void, Never>?
+    private var returningFromSwipe = false
+    private var earliestReturn = -Double.infinity
+    private lazy var desktopAnimation = SpaceAnimation(model.geometry.id)
+    #if DIAGNOSTICS
+    var simulatedAnimation: (() -> Bool)?
+    #endif
+    private var desktopMoving: Bool {
+        #if DIAGNOSTICS
+        if let simulatedAnimation { return simulatedAnimation() }
+        #endif
+        return desktopAnimation.inProgress()
+    }
+    private var revealEnds = -Double.infinity
     private var pendingActivation: Task<Void, Never>?
     private var gestureGuard: Task<Void, Never>?
     private var lastActivation = -Double.infinity
+    private var lastActivatedPID: pid_t?
     private var lastSpaceReturn = -Double.infinity
     private var lastPointerPress = -Double.infinity
     private var valid = true
@@ -102,7 +116,7 @@ final class NotchPanelController {
     // has already reached the idle outline. Ordinary hover uses AppKit.
     var needsSwipeInput: Bool {
         valid && !suppressed && (gestureHeld || model.state != .idle || model.inside ||
-                                (model.switchingSpace && model.track.playing))
+                                (model.switchingSpace && (model.track.playing || model.timer.active)))
     }
     #if DIAGNOSTICS
     var inputMonitorCount: Int { monitors.count + (shortcuts == nil ? 0 : 1) + (swipeMonitor == nil ? 0 : 1) }
@@ -239,20 +253,22 @@ final class NotchPanelController {
     }
 
     func setSuppressed(_ hidden: Bool, animated: Bool = true) {
-        guard valid, suppressed != hidden || (hidden && !animated && pendingOrderOut != nil) else { return }
+        guard valid, suppressed != hidden || (hidden && !animated && orderOutTask != nil) else { return }
         suppressed = hidden
         if hidden {
             removeInput()
             gestureGuard?.cancel()
             gestureHeld = false
-            destination = .application
-            hideDuringSlide(animated: animated)
+            beginTransition(.suppressed, animated: animated)
         } else {
             installInput()
             if animated {
-                // Full-screen detection can clear before the Space stops moving.
-                scheduleReturn()
+                returningFromSwipe = false
+                transition = .waitingForApp
+                scheduleSettle()
             } else {
+                settleTask?.cancel()
+                transition = nil
                 prepareReturn()
                 model.finishSpaceSwipe()
                 route()
@@ -318,7 +334,8 @@ final class NotchPanelController {
         if !prefs.tuckSpaces {
             gestureGuard?.cancel()
             gestureHeld = false
-            pendingReturn?.cancel()
+            settleTask?.cancel()
+            transition = nil
             if model.switchingSpace && !suppressed {
                 prepareReturn()
                 model.finishSpaceSwipe()
@@ -349,6 +366,12 @@ final class NotchPanelController {
                     if name == NSWorkspace.didActivateApplicationNotification,
                        self.model.preferences.tuckSpaces, self.needsSwipeInput,
                        app?.activationPolicy == .regular {
+                        let pid = app?.processIdentifier
+                        if pid != nil && pid == self.lastActivatedPID && !self.model.switchingSpace {
+                            self.workspaceChanged(space: false)
+                            return
+                        }
+                        self.lastActivatedPID = pid
                         // macOS can consume Command-Tab before a key monitor sees it.
                         // Check timing only at selection, including Command release
                         // after holding the switcher open. Never inspect key contents.
@@ -359,6 +382,9 @@ final class NotchPanelController {
                         self.applicationActivated(keyboardAge: min(age(.flagsChanged), age(.keyDown), age(.keyUp)),
                                                   clickAge: click)
                     } else {
+                        if name == NSWorkspace.didActivateApplicationNotification, app?.activationPolicy == .regular {
+                            self.lastActivatedPID = app?.processIdentifier
+                        }
                         self.workspaceChanged(space: name == NSWorkspace.activeSpaceDidChangeNotification)
                     }
                 }
@@ -402,9 +428,12 @@ final class NotchPanelController {
             #endif
             if event.modifierFlags.contains(.control) && [123, 124].contains(event.keyCode) {
                 self.spaceShortcut()
-            } else if self.watchingForSwitch, TabSwitch.shortcut(event.keyCode, event.modifierFlags),
-                      TabSwitch.supportsTabs(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "") {
-                self.switchContext()
+            } else if self.watchingForSwitch, TabSwitch.shortcut(event.keyCode, event.modifierFlags) {
+                let bundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+                if TabSwitch.supportsTabs(bundle),
+                   TabSwitch.shortcut(event.keyCode, event.modifierFlags, bundle: bundle) {
+                    self.switchContext()
+                }
             }
         }
     }
@@ -415,47 +444,61 @@ final class NotchPanelController {
         ProcessInfo.processInfo.systemUptime - lastSpaceReturn < 0.55
     }
 
-    private func hideDuringSlide(animated: Bool = true, commandTab: Bool = false) {
+    private func beginTransition(_ next: Transition, animated: Bool = true, commandTab: Bool = false) {
         pendingActivation?.cancel()
-        pendingReturn?.cancel()
+        settleTask?.cancel()
+        transition = next
+        let duration = commandTab ? Motion.commandTuckDuration : Motion.tuckDuration
         if !model.switchingSpace {
             drag = false
             swipe = Swipe()
             entered = false
             receivingFiles = false
             panel.ignoresMouseEvents = true
-            let duration = commandTab ? Motion.commandTuckDuration : Motion.tuckDuration
-            tuckEnds = ProcessInfo.processInfo.systemUptime + duration + 0.020
             model.beginSpaceSwipe(commandTab: commandTab)
         }
-        // A transparent panel can still be part of the moving desktop. Once
-        // the tuck is drawn, remove it from both Spaces, keeping its host alive.
-        guard panel.isVisible else { return }
-        let cutout = model.geometry.cutout
-        guard animated, hitBounds.width > cutout.width || hitBounds.height > cutout.height else {
-            pendingOrderOut?.cancel()
-            pendingOrderOut = nil
-            panel.orderOut(nil)
+        guard panel.isVisible else {
+            orderOutTask?.cancel()
+            orderOutTask = nil
+            model.resetInterruptedSurface()
             return
         }
-        guard pendingOrderOut == nil else { return }
-        let remaining = max(0, tuckEnds - ProcessInfo.processInfo.systemUptime)
-        pendingOrderOut = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(remaining)) }
-            catch { return }
-            guard let self, self.valid, self.model.switchingSpace else { return }
-            self.pendingOrderOut = nil
+        let cutout = model.geometry.cutout
+        guard animated, hitBounds.width > cutout.width || hitBounds.height > cutout.height else {
+            orderOutTask?.cancel()
+            orderOutTask = nil
+            panel.orderOut(nil)
+            model.resetInterruptedSurface()
+            return
+        }
+        guard orderOutTask == nil else { return }
+        orderOutTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(duration + 0.025)) } catch { return }
+            guard let self, !Task.isCancelled, self.valid, self.model.switchingSpace else { return }
+            let cutout = self.model.geometry.cutout
+            if self.hitBounds.width > cutout.width + 0.5 || self.hitBounds.height > cutout.height + 0.5 {
+                do { try await Task.sleep(for: .milliseconds(34)) } catch { return }
+            }
+            guard !Task.isCancelled, self.valid, self.model.switchingSpace else { return }
+            self.orderOutTask = nil
             self.panel.orderOut(nil)
+            // WindowServer may have missed the final frame under load.
+            // Rebuild only when an old outline would otherwise flash back.
+            self.model.resetInterruptedSurface(force: self.hitBounds.width > cutout.width + 0.5 ||
+                                                      self.hitBounds.height > cutout.height + 0.5)
         }
     }
 
     private func prepareReturn() {
-        pendingOrderOut?.cancel()
-        pendingOrderOut = nil
-        // Playback can start on a hidden desktop before a host even exists.
-        // Mount the collapsed shape first in that case, too.
+        orderOutTask?.cancel()
+        orderOutTask = nil
+        if panel.isVisible && model.needsSurfaceReset {
+            panel.orderOut(nil)
+        }
         if host == nil && (model.track.playing || model.timer.active) { mount() }
+        if !panel.isVisible { model.resetInterruptedSurface() }
         guard let host, !panel.isVisible else { return }
+        host.layoutSubtreeIfNeeded()
         panel.orderFrontRegardless()
         host.layoutSubtreeIfNeeded()
     }
@@ -466,9 +509,8 @@ final class NotchPanelController {
         case .began:
             guard model.preferences.tuckSpaces else { return }
             gestureHeld = true
-            destination = .waitingForSpace
-            hideDuringSlide()
-            // Only a disconnected sensor should miss its final finger-up event.
+            returningFromSwipe = true
+            beginTransition(.waitingForSpace)
             gestureGuard?.cancel()
             gestureGuard = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(8)) } catch { return }
@@ -478,55 +520,57 @@ final class NotchPanelController {
             guard gestureHeld else { return }
             gestureHeld = false
             gestureGuard?.cancel()
-            scheduleReturn()
+            earliestReturn = ProcessInfo.processInfo.systemUptime + Motion.minimumAfterLift
+            scheduleSettle()
         }
     }
 
     private func spaceShortcut() {
         guard valid, !suppressed, model.preferences.tuckSpaces, !gestureHeld else { return }
-        destination = .waitingForSpace
-        hideDuringSlide()
-        scheduleReturn()
+        returningFromSwipe = true
+        earliestReturn = ProcessInfo.processInfo.systemUptime + Motion.minimumAfterLift
+        beginTransition(.waitingForSpace)
+        scheduleSettle()
     }
 
     func applicationActivated(keyboardAge: TimeInterval, clickAge: TimeInterval) {
         let now = ProcessInfo.processInfo.systemUptime
-        // macOS can coarsen keyboard timestamps by more than a second. They
-        // indicate input order, not the exact start of a desktop transition.
+        let sinceReturn = now - lastSpaceReturn
+        if model.switchingSpace {
+            workspaceChanged(space: false)
+            return
+        }
         guard valid, !suppressed, model.preferences.tuckSpaces, !gestureHeld,
               !receivingFiles, !model.dropping, !drag,
               now - lastPointerPress > 0.25, keyboardAge < 1.6, keyboardAge < clickAge,
+              !(justReturned && (returningFromSwipe || keyboardAge > sinceReturn)),
               model.state == .live || model.state == .timer || model.state == .open else {
             workspaceChanged(space: false)
             return
         }
         lastActivation = now
-        destination = .application
-        hideDuringSlide(commandTab: true)
-        scheduleReturn()
+        returningFromSwipe = false
+        beginTransition(.waitingForApp, commandTab: true)
+        scheduleSettle()
     }
 
+    // One owner decides full-screen visibility. A replacement decision also
+    // invalidates a return that may already be staging its first frame.
     func displayCheckStarted(_ check: Task<Void, Never>) {
-        // Reuse LumaApp's window checks. A later presentation change can
-        // replace a check even while the previous return is waiting for it.
         destinationCheck = check
-        if valid && !suppressed && model.switchingSpace && !gestureHeld { scheduleReturn() }
+        if valid && !suppressed && model.switchingSpace && !gestureHeld { scheduleSettle() }
     }
 
     func workspaceChanged(space: Bool) {
         guard valid, !suppressed, model.switchingSpace || !justReturned else { return }
         pendingActivation?.cancel()
         if model.switchingSpace {
-            // macOS can announce a Space before activating its final window.
-            // Restart the quiet interval on every event, in either order.
-            if space { destination = .arrived }
-            if !gestureHeld { scheduleReturn() }
+            if space { transition = .spaceArrived }
+            if !gestureHeld { scheduleSettle() }
         } else {
             lastActivation = ProcessInfo.processInfo.systemUptime
             model.appActivated(restoreTuck: false)
             guard model.tucked else { return }
-            // A switcher can activate several apps before it reaches the
-            // destination. Restore a previously tucked tab only once.
             pendingActivation = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(space ? Motion.desktopQuiet : Motion.appSwitchDelay)) } catch { return }
                 await self?.destinationCheck?.value
@@ -537,25 +581,42 @@ final class NotchPanelController {
         }
     }
 
-    private func scheduleReturn() {
-        pendingReturn?.cancel()
-        // If a new destination arrived during the empty staging frame,
-        // remove that surface too. Never cut off the outgoing tuck.
-        if pendingOrderOut == nil && panel.isVisible { panel.orderOut(nil) }
-        // A swipe waits for the actual Space change. An app can activate
-        // on the same desktop, so it gets its own shorter fallback.
-        let delay = max(destination.delay, tuckEnds - ProcessInfo.processInfo.systemUptime)
-        pendingReturn = Task { [weak self] in
+    private func scheduleSettle() {
+        settleTask?.cancel()
+        // If already back onscreen for the 35 ms blank commit when a new Space/app
+        // event arrives, tuck it right back off screen until the new destination settles.
+        if orderOutTask == nil && panel.isVisible { panel.orderOut(nil) }
+        let delay = max((transition ?? .waitingForSpace).delay,
+                        earliestReturn - ProcessInfo.processInfo.systemUptime)
+        settleTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            await self?.destinationCheck?.value
             guard let self, !Task.isCancelled, self.valid, !self.suppressed, self.model.switchingSpace,
                   !self.gestureHeld else { return }
-            // Only after settling, commit the empty panel for two 60 Hz frames.
-            self.prepareReturn()
-            do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
+            if let orderOutTask = self.orderOutTask { await orderOutTask.value }
             guard !Task.isCancelled, self.valid, !self.suppressed, self.model.switchingSpace,
                   !self.gestureHeld else { return }
+            await self.destinationCheck?.value
+            guard !Task.isCancelled, self.valid, !self.suppressed, self.model.switchingSpace,
+                  !self.gestureHeld else { return }
+            // The OS signal can delay a reveal, never advance it. Bound the
+            // wait in case the private signal is stuck on a future system.
+            let deadline = ProcessInfo.processInfo.systemUptime + 2
+            repeat {
+                while self.desktopMoving && ProcessInfo.processInfo.systemUptime < deadline {
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                    guard !Task.isCancelled, self.valid, !self.suppressed, self.model.switchingSpace,
+                          !self.gestureHeld else { return }
+                }
+                self.prepareReturn()
+                do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
+                guard !Task.isCancelled, self.valid, !self.suppressed, self.model.switchingSpace,
+                      !self.gestureHeld else { return }
+                if !self.desktopMoving || ProcessInfo.processInfo.systemUptime >= deadline { break }
+                self.panel.orderOut(nil)
+            } while true
+            self.transition = nil
             self.lastSpaceReturn = ProcessInfo.processInfo.systemUptime
+            self.revealEnds = self.lastSpaceReturn + 0.21
             self.model.finishSpaceSwipe()
             self.route()
         }
@@ -608,10 +669,13 @@ final class NotchPanelController {
         #endif
         guard over != entered else { return }
         entered = over
+        let now = ProcessInfo.processInfo.systemUptime
+        let reveal = now < revealEnds
+        let midReveal = reveal && over && now - lastSpaceReturn > 0.02
         // A stationary pointer can cross an animated edge during a SwiftUI render pass.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.valid else { return }
-            self.model.pointer(self.entered)
+            self.model.pointer(self.entered, reveal: reveal, blendReveal: midReveal)
         }
     }
 
@@ -625,7 +689,7 @@ final class NotchPanelController {
         }
         switch event.type {
         case .leftMouseDown:
-            if model.state == .live || model.state == .idle || model.state == .battery || model.state == .timer || model.state == .notice { model.expand(); return nil }
+            if model.canBrowse, model.state == .live || model.state == .idle || model.state == .battery || model.state == .timer || model.state == .notice { model.expand(); return nil }
             drag = true
         case .scrollWheel:
             guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { break }
@@ -646,9 +710,9 @@ final class NotchPanelController {
 
     func close() {
         valid = false
-        pendingOrderOut?.cancel()
+        orderOutTask?.cancel()
         pendingActivation?.cancel()
-        pendingReturn?.cancel()
+        settleTask?.cancel()
         gestureGuard?.cancel()
         removeInput()
         model.invalidate()

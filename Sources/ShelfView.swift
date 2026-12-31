@@ -78,6 +78,7 @@ struct ShelfView: View {
         .modifier(Bloom(hidden: !ready))
         .animation(Motion.expand.delay(0.03), value: ready)
         .onAppear { ready = true }
+        .onChange(of: shelf.urls.count) { _, _ in offset = start }
     }
 }
 

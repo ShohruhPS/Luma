@@ -61,7 +61,7 @@ final class BatteryMonitor {
                   let current = info[kIOPSCurrentCapacityKey] as? Int,
                   let maxCapacity = info[kIOPSMaxCapacityKey] as? Int, maxCapacity > 0 else { continue }
             accept(BatteryReading(pluggedIn: state == kIOPSACPowerValue,
-                                  percent: min(100, max(0, 100 * current / maxCapacity))))
+                                  percent: min(100, max(0, (100 * current + maxCapacity / 2) / maxCapacity))))
             return
         }
     }

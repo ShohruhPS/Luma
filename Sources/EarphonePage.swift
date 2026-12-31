@@ -28,8 +28,10 @@ struct EarphoneSummary: View {
                         .foregroundStyle(item.connected ? .green : .secondary)
                 } else {
                     HStack(spacing:7) {
-                        ForEach(item.levels.indices,id:\.self) { i in
-                            let level = item.levels[i]
+                        if item.connected, item.levels.count == 1, item.levels[0].0 == "Battery" {
+                            Text("Connected").foregroundStyle(.green)
+                        }
+                        ForEach(item.levels, id: \.0) { level in
                             HStack(spacing:2) {
                                 if level.0 == "Battery" {
                                     Image(systemName: batteryIcon(level.1))

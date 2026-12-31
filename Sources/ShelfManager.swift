@@ -16,8 +16,8 @@ final class ShelfManager: NSObject, ObservableObject, NSSharingServiceDelegate {
     }
 
     func add(_ incoming: [URL]) {
-        var seen = Set(urls)
-        let additions = incoming.filter { $0.isFileURL && seen.insert($0).inserted }
+        var seen = Set(urls.map(\.standardizedFileURL))
+        let additions = incoming.filter { $0.isFileURL && seen.insert($0.standardizedFileURL).inserted }
         if !additions.isEmpty { urls.append(contentsOf: additions) }
     }
 

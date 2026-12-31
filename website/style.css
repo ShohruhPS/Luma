@@ -301,7 +301,7 @@ footer .brand{margin-right:auto;font-size:19px;color:#15151a}
 .ideas button{font-size:12px;padding:6px 11px}
 .comparison dl div{position:relative;padding-bottom:13px;border:0}
 .comparison dl div:after{content:"";position:absolute;bottom:4px;left:0;width:var(--usage);height:4px;background:#b4b4c2;border-radius:3px}
-.comparison dl div:first-child{--usage:21.8%}
+.comparison dl div:first-child{--usage:24.0%}
 .comparison dl div:first-child:after{background:linear-gradient(90deg,#4883f0,#a264ee)}
 .comparison dl div:nth-child(2){--usage:54.55%}
 .comparison dl div:nth-child(3){--usage:72.73%}

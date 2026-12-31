@@ -73,7 +73,7 @@ extension Diagnostics {
             await wait(0.055)
             precondition(model.tucked && model.state == .idle && !model.switchingSpace)
         }
-        await wait(0.45)
+        await wait(Motion.desktopQuiet + 0.35)
         precondition(!model.tucked && model.state == .live)
         print("App-switch activation burst kept the tuck until one stable return")
 
@@ -160,6 +160,12 @@ extension Diagnostics {
         precondition(packets[0].duration == 0 && packets[0].rate == 1)
         feed("{\"diff\":true,\"payload\":{\"title\":null}}\n")
         precondition(packets.count == 2 && packets[1].title.isEmpty)
-        print("Oversized input recovery, invalid timing, cleared title passed")
+        feed("{\"payload\":{\"title\":\"First\",\"artist\":\"Artist A\",\"durationMicros\":180000000,\"playing\":true}}\n")
+        feed("{\"diff\":true,\"payload\":{\"title\":\"Second\"}}\n")
+        precondition(packets.count == 4 && packets[3].title == "Second" && packets[3].artist.isEmpty && packets[3].duration == 0)
+        let normShelf = ShelfManager()
+        normShelf.add([URL(fileURLWithPath: "/tmp/a/../Luma-norm"), URL(fileURLWithPath: "/tmp/Luma-norm")])
+        precondition(normShelf.urls.count == 1)
+        print("Oversized input recovery, invalid timing, cleared title/artist/duration and shelf dedup passed")
     }
 }

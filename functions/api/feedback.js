@@ -1,11 +1,13 @@
 // Write-only. Read messages through the authenticated D1 dashboard.
 export async function onRequest({ request, env }) {
-  const reply = status => new Response(null, {
-    status, headers: { 'Cache-Control': 'no-store', 'Allow': 'POST' }
-  });
+  const reply = status => {
+    const headers = { 'Cache-Control': 'no-store' };
+    if (status === 405) headers['Allow'] = 'POST';
+    return new Response(null, { status, headers });
+  };
   if (request.method !== 'POST') return reply(405);
   if (request.headers.get('Origin') !== new URL(request.url).origin) return reply(403);
-  if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') return reply(415);
+  if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return reply(415);
   if (!request.body) return reply(400);
   let data;
   try {

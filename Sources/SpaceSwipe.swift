@@ -10,8 +10,17 @@ struct SpaceSwipeDetector {
     private var origin = CGPoint.zero
     private var active = false
 
-    mutating func sample(fingers: Int, center: CGPoint) -> Edge? {
-        guard fingers == 3 || fingers == 4 else {
+    mutating func sample(fingers: Int, rawCount: Int? = nil, center: CGPoint, allowThreeFinger: Bool = true) -> Edge? {
+        let raw = rawCount ?? fingers
+        // An extra resting finger during a recognized swipe is not a lift.
+        if active && fingers > 4 { return nil }
+        // On 4-finger Space swipes with three-finger drag enabled, one finger
+        // can briefly dip out of contact phase while all four remain on the pad.
+        // Hold the current gesture origin/active state instead of resetting or ending early.
+        if !allowThreeFinger && raw >= 4 && fingers == 3 && (count == 4 || active) {
+            return nil
+        }
+        guard fingers == 4 || (allowThreeFinger && fingers == 3) else {
             let result: Edge? = active ? .ended : nil
             self = Self()
             return result
@@ -71,6 +80,7 @@ final class SpaceSwipeSource {
 
     private struct State {
         var generation = 0
+        var allowThreeFinger = true
         var detector = SpaceSwipeDetector()
     }
     private nonisolated static let state = Mutex(State())
@@ -79,11 +89,22 @@ final class SpaceSwipeSource {
     private var deliver: ((SpaceSwipeDetector.Edge) -> Void)?
     private(set) var connected = false
 
+    private static func threeFingerDragEnabled() -> Bool {
+        for domain in ["com.apple.AppleMultitouchTrackpad", "com.apple.driver.AppleBluetoothMultitouch.trackpad"] {
+            if let value = CFPreferencesCopyAppValue("TrackpadThreeFingerDrag" as CFString, domain as CFString) as? Bool, value {
+                return true
+            }
+        }
+        return false
+    }
+
     func start(_ handler: @escaping (SpaceSwipeDetector.Edge) -> Void) {
         guard let source else { return }
         deliver = handler
+        let allowThree = !Self.threeFingerDragEnabled()
         generation = Self.state.withLock { state in
             state.generation += 1
+            state.allowThreeFinger = allowThree
             state.detector = SpaceSwipeDetector()
             return state.generation
         }
@@ -120,7 +141,8 @@ final class SpaceSwipeSource {
         let n = CGFloat(max(1, fingers))
         let center = CGPoint(x: sum.x/n, y: sum.y/n)
         let change = state.withLock { state -> (SpaceSwipeDetector.Edge, Int)? in
-            guard let edge = state.detector.sample(fingers: fingers, center: center) else { return nil }
+            guard let edge = state.detector.sample(fingers: fingers, rawCount: Int(count), center: center,
+                                                   allowThreeFinger: state.allowThreeFinger) else { return nil }
             return (edge, state.generation)
         }
         guard let (edge, generation) = change else { return }

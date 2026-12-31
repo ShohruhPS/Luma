@@ -72,8 +72,8 @@ final class Preferences: ObservableObject {
         shelf = defaults.bool(forKey: "shelf")
         battery = defaults.bool(forKey: "battery")
         icon = defaults.bool(forKey: "icon")
-        width = defaults.double(forKey: "width")
-        height = defaults.double(forKey: "height")
+        width = min(2, max(-2, defaults.double(forKey: "width")))
+        height = min(2, max(-2, defaults.double(forKey: "height")))
     }
     private func save(_ value: Any, _ name: String) {
         guard !loading else { return }

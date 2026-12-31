@@ -32,7 +32,8 @@ struct Track {
         // A player may keep its output stream alive after reporting pause.
         // Never promote that same session to an app-only playing card.
         if !track.playing, let output {
-            let samePlayer = track.sourceID == output || track.sourceID?.hasPrefix(output + ".") == true
+            let samePlayer = track.sourceID == output || track.sourceID?.hasPrefix(output + ".") == true ||
+                (output == "com.apple.Safari" && track.sourceID?.hasPrefix("com.apple.WebKit.") == true)
             if samePlayer && (!track.title.isEmpty || output == "com.spotify.client") { return track }
             if track.sourceID == nil && output == "com.spotify.client" && !track.title.isEmpty { return track }
         }
@@ -145,6 +146,8 @@ final class StreamDecoder {
             if let app { track.sourceID = app }
             let prior = track.position(at: now)
             if let title = payload["title"], track.title != (title as? String ?? "") {
+                track.artist = ""
+                track.duration = 0
                 track.cover = nil
                 track.tint = .white
                 track.elapsed = 0
@@ -243,7 +246,11 @@ final class MediaController {
     private var reported = Track()
     private var process: Process?
     private var reader: FileHandle?
+    private var commands: [ObjectIdentifier: Process] = [:]
     private var fallbackTokens: [NSObjectProtocol] = []
+    private var streamStarted = -Double.infinity
+    private var streamRetried = false
+    private var retryTask: Task<Void, Never>?
     private var active = false
     private var generation = 0
     #if DIAGNOSTICS
@@ -271,14 +278,20 @@ final class MediaController {
             self.publish(self.reported)
         }
         output.start()
+        startStream()
+    }
+
+    private func startStream() {
         guard let task = adapter(["stream", "--micros", "--debounce=25"]) else { fallback(); return }
         task.qualityOfService = .utility
+        task.standardError = FileHandle.nullDevice
         let pipe = Pipe()
         let decoder = StreamDecoder()
         let token = generation
         task.standardOutput = pipe
         process = task
         reader = pipe.fileHandleForReading
+        streamStarted = ProcessInfo.processInfo.systemUptime
         reader?.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil; return }
@@ -294,10 +307,38 @@ final class MediaController {
         task.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, self.generation == token else { return }
+                let ranLong = ProcessInfo.processInfo.systemUptime - self.streamStarted >= 30
                 self.fallback()
+                // Allow a single delayed retry after a transient helper crash;
+                // never loop on a permanently incompatible adapter.
+                if self.active, ranLong, !self.streamRetried {
+                    self.streamRetried = true
+                    self.retryTask?.cancel()
+                    self.retryTask = Task { [weak self] in
+                        do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                        guard let self, self.active, self.process == nil else { return }
+                        self.clearFallback()
+                        self.startStream()
+                    }
+                }
             }
         }
         do { try task.run() } catch { fallback() }
+    }
+
+    private func clearFallback() {
+        fallbackTokens.forEach { DistributedNotificationCenter.default().removeObserver($0) }
+        fallbackTokens.removeAll()
+    }
+
+    nonisolated static func fallbackDuration(name: String, info: [AnyHashable: Any]) -> Double {
+        if let totalTime = info["Total Time"] as? Double {
+            return Track.duration(seconds: totalTime / 1000)
+        }
+        if let raw = info["Duration"] as? Double {
+            return Track.duration(seconds: name.hasPrefix("com.spotify.") && raw < 10_000 ? raw : raw / 1000)
+        }
+        return 0
     }
 
     private func publish(_ update: Track) {
@@ -319,12 +360,14 @@ final class MediaController {
                     guard let info = note.userInfo, let state = info["Player State"] as? String else { return }
                     let title = info["Name"] as? String ?? ""
                     let artist = info["Artist"] as? String ?? ""
-                    let duration = Track.duration(seconds: (info["Duration"] as? Double ?? 0) / 1000)
+                    let duration = Self.fallbackDuration(name: name, info: info)
+                    let rawElapsed = Track.duration(seconds: info["Playback Position"] as? Double ?? 0)
+                    let elapsed = duration > 0 ? min(duration, rawElapsed) : rawElapsed
                     MainActor.assumeIsolated {
                         guard let self, self.active, self.process == nil else { return }
                         let id = name.hasPrefix("com.spotify.") ? "com.spotify.client" : "com.apple.Music"
                         self.publish(Track(title: title, artist: artist, playing: state == "Playing",
-                                           duration: duration, sourceID:id))
+                                           duration: duration, elapsed: elapsed, sourceID: id))
                     }
                 }
             fallbackTokens.append(token)
@@ -333,16 +376,21 @@ final class MediaController {
 
     func stop() {
         active = false
+        retryTask?.cancel()
+        retryTask = nil
+        streamRetried = false
+        streamStarted = -Double.infinity
         output.stop()
         outputID = nil
         reported = Track()
         generation += 1
-        fallbackTokens.forEach { DistributedNotificationCenter.default().removeObserver($0) }
-        fallbackTokens.removeAll()
+        clearFallback()
         reader?.readabilityHandler = nil
         reader = nil
         if let process, process.isRunning { process.terminate() }
         process = nil
+        for command in commands.values where command.isRunning { command.terminate() }
+        commands.removeAll()
         track = Track()
     }
 
@@ -361,6 +409,12 @@ final class MediaController {
         guard active, let task = adapter(arguments) else { return }
         task.qualityOfService = .userInitiated
         task.standardOutput = FileHandle.nullDevice
-        try? task.run()
+        task.standardError = FileHandle.nullDevice
+        let id = ObjectIdentifier(task)
+        commands[id] = task
+        task.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.async { self?.commands.removeValue(forKey: id) }
+        }
+        do { try task.run() } catch { commands.removeValue(forKey: id) }
     }
 }

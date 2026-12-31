@@ -106,7 +106,7 @@ final class FocusChanges {
         pending?.cancel()
         pending = Task { [weak self] in
             do { try await Task.sleep(for:.milliseconds(180)) } catch { return }
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             let current = self.hint ?? self.status()
             self.hint = nil
             let now = ProcessInfo.processInfo.systemUptime
@@ -160,7 +160,8 @@ final class MeetingMonitor {
         pending?.cancel()
         pending = Task { [weak self] in
             do { try await Task.sleep(for:.seconds(max(0.05,delay))) } catch { return }
-            self?.read()
+            guard let self, !Task.isCancelled else { return }
+            self.read()
         }
     }
     private func read() {

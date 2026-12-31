@@ -82,6 +82,12 @@ enum Diagnostics {
         control.route()
         await wait(0.4)
         model.simulateFeedback = ProcessInfo.processInfo.environment["LUMA_HAPTIC_TEST"] != "1"
+        if ProcessInfo.processInfo.environment["LUMA_SPACE_LIVE"] == "1" {
+            await checkLiveDesktop(control)
+            app.sleep()
+            NSApp.terminate(nil)
+            return
+        }
         if ProcessInfo.processInfo.environment["LUMA_EARBUDS"] == "1" {
             await checkEarbudLevels(control)
             app.sleep()
@@ -475,7 +481,9 @@ enum Diagnostics {
         await wait(0.035)
         hidden()
         precondition(!control.panel.isVisible)
-        await wait(0.15)
+        await wait(0.24)
+        precondition(model.switchingSpace && !control.panel.isVisible)
+        await wait(0.22)
         precondition(!model.switchingSpace && model.state == .live)
         // Do not rasterize or compress a screenshot on the main thread
         // halfway through the transition being timed.
@@ -488,7 +496,7 @@ enum Diagnostics {
         control.workspaceChanged(space: true)
         await wait(0.09)
         model.onPath = routePath
-        precondition((firstGrowth ?? 0) >= Motion.desktopQuiet + 0.035)
+        precondition((firstGrowth ?? 0) >= Motion.minimumAfterLift - 0.05 + 0.035)
         print("First visible return frame (ms)", Int(((firstGrowth ?? 0) * 1000).rounded()))
         let start = model.geometry.cutout.width
         let target = model.geometry.size(.live, hovering: false).width
@@ -522,7 +530,7 @@ enum Diagnostics {
         await wait(0.22)
         hidden()
         precondition(!control.panel.isVisible)
-        await wait(Motion.desktopFallback - 0.41 + 0.13)
+        await wait(Motion.desktopFallback - 0.41 + 0.24)
         precondition(!model.switchingSpace && model.state == .live)
         await wait(0.39)
         precondition(control.panel.alphaValue == 1 && model.state == .live)
@@ -535,7 +543,7 @@ enum Diagnostics {
         model.update(paused)
         control.spaceGesture(.ended)
         control.workspaceChanged(space: true)
-        await wait(Motion.desktopQuiet + 0.15)
+        await wait(Motion.minimumAfterLift + 0.15)
         precondition(control.panel.alphaValue == 1 && model.state == .idle)
         model.update(current)
         await wait(0.63)
@@ -686,6 +694,10 @@ enum Diagnostics {
         precondition(FullScreenContext.covers(screen,display:screen,cutout:32,presenting:false))
         precondition(!FullScreenContext.covers(inset,display:screen,cutout:32,presenting:false))
         precondition(FullScreenContext.covers(inset,display:screen,cutout:32,presenting:true))
+        // Maximized app below the 33 pt menu bar must not match a 32 pt camera cutout.
+        let macBook = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let spotifyZoomed = CGRect(x: 0, y: 33, width: 1470, height: 923)
+        precondition(!FullScreenContext.covers(spotifyZoomed, display: macBook, cutout: 32, presenting: true))
         precondition(!FullScreenContext.covers(screen.offsetBy(dx:1600,dy:0),display:screen,cutout:32,presenting:true))
         precondition(!FullScreenContext.covers(screen.insetBy(dx:40,dy:40),display:screen,cutout:32,presenting:true))
         let left = CGRect(x: -1600, y: 1368, width: 710, height: 32)
@@ -700,6 +712,7 @@ enum Diagnostics {
         precondition(HUDController.limit(key: 2, volume: nil, light: 0.5) == nil)
         precondition(TabSwitch.shortcut(48, [.control, .shift]))
         precondition(TabSwitch.shortcut(18, [.command]))
+        precondition(!TabSwitch.shortcut(18, [.command], bundle: "com.apple.finder"))
         precondition(!TabSwitch.shortcut(18, []))
         let browser = CGRect(x: 150, y: 120, width: 900, height: 620)
         for bundle in PlaybackSources.telegram + ["unknown.app"] {
@@ -723,6 +736,16 @@ enum Diagnostics {
             precondition(detector.sample(fingers: fingers, center: start) == nil)
             precondition(detector.sample(fingers: 1, center: start) == .ended)
         }
+        var dragDetector = SpaceSwipeDetector()
+        precondition(dragDetector.sample(fingers: 3, rawCount: 3, center: .init(x: 0.45, y: 0.45), allowThreeFinger: false) == nil)
+        precondition(dragDetector.sample(fingers: 3, rawCount: 3, center: .init(x: 0.40, y: 0.45), allowThreeFinger: false) == nil)
+        // A 4-finger swipe with a 1-frame phase dip (raw=4, valid=3) must keep origin and active state.
+        precondition(dragDetector.sample(fingers: 4, rawCount: 4, center: .init(x: 0.62, y: 0.45), allowThreeFinger: false) == nil)
+        precondition(dragDetector.sample(fingers: 3, rawCount: 4, center: .init(x: 0.57, y: 0.45), allowThreeFinger: false) == nil)
+        precondition(dragDetector.sample(fingers: 4, rawCount: 4, center: .init(x: 0.60, y: 0.45), allowThreeFinger: false) == .began)
+        precondition(dragDetector.sample(fingers: 3, rawCount: 4, center: .init(x: 0.50, y: 0.45), allowThreeFinger: false) == nil)
+        precondition(dragDetector.sample(fingers: 5, rawCount: 5, center: .init(x: 0.5, y: 0.45), allowThreeFinger: false) == nil)
+        precondition(dragDetector.sample(fingers: 2, rawCount: 3, center: .init(x: 0.45, y: 0.45), allowThreeFinger: false) == .ended)
         var swipe = Swipe()
         precondition(swipe.add(x: -18, y: 1, phase: .began, time: 0) == nil)
         precondition(swipe.add(x: -18, y: 2, phase: .changed, time: 0.05) == -1)

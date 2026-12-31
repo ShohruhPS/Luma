@@ -40,12 +40,12 @@
 </header>
 <main>
   <section class="hero">
-    <a class="release" href="#new"><i></i>Luma 1.0 is here <span>›</span></a>
+    <a class="release" href="#new"><i></i>Luma 1.0.1 is here <span>›</span></a>
     <h1>Bring your notch <em>to life.</em></h1>
     <p>Hover for a peek. Click for music, timers, and files. Move away to tuck it all back.</p>
-    <a class="download" href="https://github.com/ShohruhPS/Luma/releases/download/v1.0/Luma-1.0.dmg"><svg><use href="#apple"/></svg>Download for Mac</a>
+    <a class="download" href="https://github.com/ShohruhPS/Luma/releases/download/v1.0.1/Luma-1.0.1.dmg"><svg><use href="#apple"/></svg>Download for Mac</a>
     <div class="requirements">Free &amp; open source <b>·</b> Apple silicon <b>·</b> macOS 15+</div>
-    <div class="trust"><a class="source" href="https://github.com/ShohruhPS/Luma/tree/v1.0"><svg aria-hidden="true"><use href="#github"/></svg>Inspect the full source</a><a class="signing" href="#install">No Developer ID or notarization</a></div>
+    <div class="trust"><a class="source" href="https://github.com/ShohruhPS/Luma/tree/v1.0.1"><svg aria-hidden="true"><use href="#github"/></svg>Inspect the full source</a><a class="signing" href="#install">No Developer ID or notarization</a></div>
   </section>
   <section id="features" aria-label="Try Luma’s features">
     <div class="device">
@@ -134,12 +134,12 @@
   </section>
   <section class="changes story" id="new">
     <div>
-      <h2>Meet Luma 1.0</h2>
-      <p>Music, timers and files, a click away.</p>
-      <a href="https://github.com/ShohruhPS/Luma/releases/tag/v1.0">Read the release notes ↗</a>
+      <h2>Luma 1.0.1</h2>
+      <p>Battery readings for more earbuds and smoother desktop switches.</p>
+      <a href="https://github.com/ShohruhPS/Luma/releases/tag/v1.0.1">Read the release notes ↗</a>
     </div>
     <div class="change-list">
-      <p><strong>Choose when it closes.</strong> In Settings → Motion and appearance, set Minimize delay from immediate to two seconds. Move back in to keep the player open.</p>
+      <p><strong>Check your earbuds.</strong> Open the headphones tab to see the charge next to Connected. Luma checks for missing readings when you use the tab or connect a headset. Battery support varies by device.</p>
       <p><strong>Follow the music.</strong> The album glow curves around the camera and fades with the controls. Swipe to another desktop and the cover and bars tuck away together, then glide back into place.</p>
       <p><strong>Less work in the background.</strong> Luma reuses artwork and lets the trackpad listener rest when there’s nothing to tuck. Restore Defaults resets your preferences while keeping your timer and files.</p>
     </div>
@@ -148,7 +148,7 @@
     <div>
       <h2>Light on your Mac.</h2>
       <p>Luma listens for changes in playback, power and connected devices. The panel stays the same size while the notch moves inside it. Only the visible shape responds to clicks.</p>
-      <p class="sample"><strong>About 26.4 MB including the media helper</strong>In a 30-second sample on a 10-core M5, Luma averaged 0.11% of one core. We skipped onboarding and paused update checks. Opening the player and using other features can use more. <a href="https://github.com/ShohruhPS/Luma/blob/v1.0/VERIFICATION.md">How we measured</a></p>
+      <p class="sample"><strong>About 26.4 MB including the media helper</strong>In a 30-second sample on a 10-core M5, Luma 1.0 averaged 0.11% of one core. We skipped onboarding and paused update checks. Opening the player and using other features can use more. <a href="https://github.com/ShohruhPS/Luma/blob/v1.0.1/VERIFICATION.md">How we measured</a></p>
     </div>
     <div class="comparison">
       <h3>Memory at light use</h3>
@@ -164,7 +164,7 @@
   <section id="faq">
     <h2>Frequently asked questions</h2>
     <details><summary>Will Luma work on my Mac?</summary><p>You’ll need an Apple silicon MacBook with a camera notch and macOS 15 or later. Luma uses the built-in display’s camera cutout to position the controls.</p></details>
-    <details><summary>Can I inspect Luma before installing?</summary><p>Yes. <a href="https://github.com/ShohruhPS/Luma/tree/v1.0">Read the full 1.0 source</a>, including the build script, tests and <a href="https://github.com/ShohruhPS/Luma/blob/v1.0/NOTICE.md">dependency credits</a>. The app also contains a source archive. In Finder, choose Show Package Contents, then open Contents → Resources → Luma-Source.zip.</p><p>If you prefer to run code you’ve reviewed yourself, <a href="https://github.com/ShohruhPS/Luma/tree/v1.0#build-from-source">build your own copy</a>. Reviewing a repository alone can’t verify a downloaded binary.</p></details>
+    <details><summary>Can I inspect Luma before installing?</summary><p>Yes. <a href="https://github.com/ShohruhPS/Luma/tree/v1.0.1">Read the full 1.0.1 source</a>, including the build script, tests and <a href="https://github.com/ShohruhPS/Luma/blob/v1.0.1/NOTICE.md">dependency credits</a>. The app also contains a source archive. In Finder, choose Show Package Contents, then open Contents → Resources → Luma-Source.zip.</p><p>If you prefer to run code you’ve reviewed yourself, <a href="https://github.com/ShohruhPS/Luma/tree/v1.0.1#build-from-source">build your own copy</a>. Reviewing a repository alone can’t verify a downloaded binary.</p></details>
     <details id="install"><summary>How do I install Luma?</summary><p>Download the DMG, open it, and drag Luma to Applications. Launch Luma and click the capsule icon in the menu bar to open Settings.</p><p>The developer doesn’t currently have an Apple Developer ID certificate. Luma 1.0 uses an ad hoc signature and hasn’t been notarized by Apple. macOS may block the first launch. Review <a href="https://support.apple.com/en-us/102445">Apple’s guidance</a> before continuing, or <a href="https://github.com/ShohruhPS/Luma#build-from-source">build from source</a>.</p></details>
     <details><summary>Will Luma keep my Mac awake?</summary><p>Luma lets macOS manage sleep. When the display sleeps, Luma stops its media helper, panel and hardware observers. When it wakes, they start again. Check the Preventing Sleep column in Activity Monitor’s Energy tab to see what’s keeping your Mac awake.</p></details>
     <details><summary>Can I turn off individual effects?</summary><p>Open the capsule in the menu bar. Under Motion and appearance you can turn off artwork glow, the lock animation, tab tucking or desktop tucking independently. Full-screen hiding has its own switch.</p></details>
@@ -191,6 +191,6 @@
     </form>
   </section>
 </main>
-<footer><a class="brand" href="#home"><img src="luma.png" width="32" height="32" alt="">Luma</a><span>Made with AI assistance</span><a href="https://github.com/ShohruhPS/Luma">GitHub</a><a href="https://github.com/ShohruhPS/Luma/releases/tag/v1.0">Release notes</a><a href="https://github.com/ShohruhPS/Luma/releases/download/v1.0/Luma-1.0.dmg">Download</a></footer>
+<footer><a class="brand" href="#home"><img src="luma.png" width="32" height="32" alt="">Luma</a><span>Made with AI assistance</span><a href="https://github.com/ShohruhPS/Luma">GitHub</a><a href="https://github.com/ShohruhPS/Luma/releases/tag/v1.0.1">Release notes</a><a href="https://github.com/ShohruhPS/Luma/releases/download/v1.0.1/Luma-1.0.1.dmg">Download</a></footer>
 </body>
 </html>

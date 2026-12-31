@@ -64,14 +64,16 @@ enum TabSwitch {
         }
     }
 
-    static func shortcut(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Bool {
+    static func shortcut(_ code: UInt16, _ flags: NSEvent.ModifierFlags, bundle: String = "") -> Bool {
         let mods = flags.intersection([.command, .option, .control, .shift])
         switch code {
         case 48: return mods == .control || mods == [.control, .shift]  // Control-Tab
         case 30, 33: return mods == [.command, .shift]                 // Brackets
         case 123, 124: return mods == [.command, .option]              // Arrows
         case 116, 121: return mods == .control                        // Page up/down
-        case 18, 19, 20, 21, 22, 23, 25, 26, 28: return mods == .command
+        case 18, 19, 20, 21, 22, 23, 25, 26, 28:
+            // In Finder, Command-1..4 change view mode rather than switching tabs.
+            return mods == .command && bundle != "com.apple.finder"
         default: return false
         }
     }

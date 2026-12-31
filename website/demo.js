@@ -241,7 +241,7 @@ message.oninput = () => {
 };
 form.onsubmit = async event => {
   event.preventDefault();
-  const button = form.querySelector('button');
+  const button = form.querySelector('button[type="submit"]');
   if (button.disabled) return;
   if (!message.value.trim()) {
     statusLine.textContent = 'Write a note before sending.';

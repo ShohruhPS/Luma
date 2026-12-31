@@ -20,7 +20,6 @@ final class LumaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var unlockedWhileAsleep = false
     private var hiddenDisplays: Set<CGDirectDisplayID> = []
     private var displayCheck: Task<Void,Never>?
-    private var displayRecheck: Task<Void,Never>?
     private var confirmingTransition = false
     private var presentationObserver: NSKeyValueObservation?
     private let sessionPulse = SessionPulse()
@@ -28,6 +27,10 @@ final class LumaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panels: [CGDirectDisplayID: NotchPanelController] = [:]
 
     static func main() {
+        if CommandLine.arguments.dropFirst().first == HeadphoneMonitor.batteryArgument {
+            HeadphoneMonitor.writeBatterySnapshot()
+            return
+        }
         let app = NSApplication.shared
         let delegate = LumaApp()
         app.delegate = delegate
@@ -123,6 +126,13 @@ final class LumaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         welcomeIfNeeded()
         #if DIAGNOSTICS
         Task { await Diagnostics.run(self) }
+        #elseif !PUBLIC_UPDATES
+        // A local launch can open the real panel directly for device checks.
+        if CommandLine.arguments.contains("--earbuds"), preferences.headphones,
+           let panel = panels.values.first(where: { !$0.suppressed }) {
+            panel.model.expand()
+            panel.model.select(.earphones)
+        }
         #endif
     }
 
@@ -182,7 +192,6 @@ final class LumaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private func stop() {
         displayCheck?.cancel()
-        displayRecheck?.cancel()
         confirmingTransition = false
         headphones.stop()
         focus.stop()
@@ -237,29 +246,31 @@ final class LumaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // pending confirmation if activation arrives in the middle of a slide.
         confirmingTransition = confirmingTransition || transition
         displayCheck?.cancel()
-        displayRecheck?.cancel()
+        let settling = confirmingTransition
         let check = Task { [weak self] in
-            do { try await Task.sleep(for:.milliseconds(55)) } catch { return }
-            guard let self, self.preferences.hideFullscreen else { return }
-            // The app switcher briefly exposes the desktop between windows.
-            // Confirm only a change of visibility, never poll a stable desktop.
-            if let candidate = await FullScreenContext.sample(self.screens), candidate != self.hiddenDisplays {
-                guard !Task.isCancelled else { return }
+            // Keep both samples inside the decision awaited by the panel.
+            // A separate late correction could cut a reveal in half.
+            do { try await Task.sleep(for: .milliseconds(settling ? 165 : 55)) } catch { return }
+            guard let self, !Task.isCancelled, self.preferences.hideFullscreen else { return }
+            let candidate = await FullScreenContext.sample(self.screens)
+            guard !Task.isCancelled else { return }
+            if settling || candidate != self.hiddenDisplays {
                 do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
-                if let stable = await FullScreenContext.sample(self.screens), stable == candidate {
-                    self.applyVisibility(stable)
+                guard !Task.isCancelled else { return }
+                let latest = await FullScreenContext.sample(self.screens)
+                guard !Task.isCancelled else { return }
+                if let latest, latest == candidate {
+                    self.applyVisibility(latest)
+                } else if latest != self.hiddenDisplays {
+                    // A window moved between the samples. Confirm once more
+                    // while tucked, and discard the result if another event wins.
+                    do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    if let stable = await FullScreenContext.sample(self.screens), !Task.isCancelled,
+                       latest == nil || stable == latest { self.applyVisibility(stable) }
                 }
             }
-            guard !Task.isCancelled, self.confirmingTransition else { return }
-            // A late full-screen correction must not add 400 ms to every
-            // successful desktop change. The panel waits only for the first
-            // decision above, including its second sample on visibility changes.
-            self.displayRecheck = Task { [weak self] in
-                do { try await Task.sleep(for:.milliseconds(400)) } catch { return }
-                guard let self, self.preferences.hideFullscreen else { return }
-                self.confirmingTransition = false
-                if let stable = await FullScreenContext.sample(self.screens) { self.applyVisibility(stable) }
-            }
+            if !Task.isCancelled { self.confirmingTransition = false }
         }
         displayCheck = check
         for panel in panels.values { panel.displayCheckStarted(check) }
@@ -267,7 +278,6 @@ final class LumaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func updateDisplays() {
         guard !sleeping, !locked else { return }
         displayCheck?.cancel()
-        displayRecheck?.cancel()
         confirmingTransition = false
         applyVisibility(preferences.hideFullscreen ? FullScreenContext.displays(screens) : [])
     }
@@ -290,7 +300,7 @@ final class LumaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             unlockedWhileAsleep = false
             pulse(false)
         }
-        if timerFinishedDuringSleep {
+        if timerFinishedDuringSleep && !screens.isEmpty {
             unlockedWhileAsleep = false
             timerFinishedDuringSleep = false
             alert(.finished)
@@ -322,6 +332,11 @@ final class LumaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if preserveServices && preferences.media { controller.model.update(media.track) }
             }
             if preferences.media { media.start() }
+        }
+        if timerFinishedDuringSleep {
+            unlockedWhileAsleep = false
+            timerFinishedDuringSleep = false
+            alert(.finished)
         }
     }
 

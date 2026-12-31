@@ -13,14 +13,20 @@ enum Motion {
     static let commandTuckDuration = 0.21
     static let commandTuck = Animation.timingCurve(0.32, 0.04, 0.32, 1, duration: commandTuckDuration)
     // Finger lift can precede the Space notification by nearly a second.
-    // The long timeout is only for cancelled gestures or a missed notification.
-    static let desktopQuiet = 0.135
+    // Finger lift and arrival may occur in either order. Only a cancelled
+    // gesture or a missing notification uses the full fallback.
+    static let desktopQuiet = 0.24
+    // A notification belonging to the previous Space can arrive as a new
+    // swipe lifts. Don't let that shortcut the next desktop's slide.
+    static let minimumAfterLift = 0.49
     static let desktopFallback = 1.30
-    static let appSwitchDelay = 0.38
+    static let appSwitchDelay = 0.42
     static let tuck = Animation.timingCurve(0.24, 0.30, 0.34, 1, duration: tuckDuration)
     // A Space reveal starts at rest. One monotonic curve keeps the wings
     // moving together through the midpoint, without the hover rebound.
     static let reveal = Animation.timingCurve(0.25, 0.16, 0.34, 1, duration: 0.21)
+    // Crossing a growing wing mid-reveal carries current velocity without rebound.
+    static let revealBlend = Animation.spring(response: 0.16, dampingFraction: 0.96, blendDuration: 0.04)
     static let fade = 0.10
     static let grace = 0.18
 }
@@ -38,9 +44,9 @@ final class IslandModel: ObservableObject {
     var timer: Countdown { preferences.timer }
     @Published private(set) var notice: Notice?
     private(set) var noticeID = 0
+    private var pendingMeeting: (title: String, start: Date)?
     var canBrowse: Bool { timer.active || preferences.headphones || preferences.media || (preferences.shelf && shelf.hasItems) }
     var hasPages: Bool { state == .open && (page == .music || page == .files) && preferences.media && shelf.hasItems && track.playing }
-    private var tuckReset: Task<Void, Never>?
     @Published private(set) var state = IslandState.idle
     @Published private(set) var shape: NotchShape
     private(set) var track = Track()
@@ -50,6 +56,7 @@ final class IslandModel: ObservableObject {
     private(set) var tucked = false
     private(set) var switchingSpace = false
     private var pendingFinish = false
+    private(set) var needsSurfaceReset = false
     private(set) var surfaceGeneration = 0
     private var lastTitle = ""
     private var lastArtist = ""
@@ -134,24 +141,25 @@ final class IslandModel: ObservableObject {
         morph(animation: commandTab ? Motion.commandTuck : Motion.tuck)
         // The compact surface can stay mounted. Only a player interrupted
         // mid-flight can leave an old expansion spring that needs discarding.
-        guard interruptedPlayer else { return }
-        let duration = commandTab ? Motion.commandTuckDuration : Motion.tuckDuration
-        tuckReset = after(duration + 0.020) { model in
-            guard model.switchingSpace else { return }
-            // Discard any older spring that was interrupted mid-opening.
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                model.surfaceGeneration &+= 1
-                model.shape = NotchShape(size: model.geometry.cutout, stretch: 0, openness: 0,
-                                         hardware: model.geometry.cutout)
-            }
+        // Defer the rebuild until the controller confirms the panel is off screen.
+        if interruptedPlayer { needsSurfaceReset = true }
+    }
+
+    func resetInterruptedSurface(force: Bool = false) {
+        guard needsSurfaceReset || force else { return }
+        needsSurfaceReset = false
+        // Discard any older spring that was interrupted mid-opening while hidden.
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            surfaceGeneration &+= 1
+            shape = NotchShape(size: geometry.cutout, stretch: 0, openness: 0,
+                               hardware: geometry.cutout)
         }
     }
 
     func finishSpaceSwipe() {
         guard switchingSpace else { return }
-        tuckReset?.cancel()
         switchingSpace = false
         if pendingFinish {
             timerChanged(true)
@@ -160,6 +168,7 @@ final class IslandModel: ObservableObject {
         state = closed
         if state == .live || state == .timer { morph(animation: Motion.reveal) }
         else { onPresentationChange?() }
+        flushPendingMeeting()
     }
 
     func tuckForSwitch() {
@@ -185,7 +194,7 @@ final class IslandModel: ObservableObject {
         if !inside { dismiss() }
     }
 
-    func pointer(_ over: Bool) {
+    func pointer(_ over: Bool, reveal: Bool = false, blendReveal: Bool = false) {
         guard !switchingSpace, inside != over else { return }
         inside = over
         dismissal?.cancel()
@@ -195,6 +204,7 @@ final class IslandModel: ObservableObject {
             timeout?.cancel()
             state = closed
             if !canBrowse { morph(animation: Motion.collapse) }
+            flushPendingMeeting()
         }
         guard state != .hud, !dropping, canBrowse || state == .open else { return }
         if state == .open {
@@ -212,7 +222,8 @@ final class IslandModel: ObservableObject {
                 state = closed
             }
         }
-        if retraction == nil { morph(animation: over ? Motion.hover : Motion.collapse) }
+        let openAnimation = blendReveal ? Motion.revealBlend : (reveal ? Motion.reveal : Motion.hover)
+        if retraction == nil { morph(animation: over ? openAnimation : Motion.collapse) }
     }
 
     func expand() {
@@ -246,13 +257,26 @@ final class IslandModel: ObservableObject {
     }
     func present(_ value: Notice) {
         guard !switchingSpace, state != .open,
-              value == .finished || (state != .hud && state != .battery) else { return }
+              value == .finished || (state != .hud && state != .battery) else {
+            if case .meeting(let title, let start) = value, preferences.meetings, start > Date() {
+                pendingMeeting = (title, start)
+            }
+            return
+        }
+        if case .meeting = value { pendingMeeting = nil }
         noticeID &+= 1
         notice = value
         tap(value == .finished ? .generic : .alignment)
         if state != .notice { move(to: .notice) }
         timeout?.cancel()
         timeout = after(3.1) { $0.move(to: $0.closed) }
+    }
+    private func flushPendingMeeting() {
+        guard !switchingSpace, preferences.meetings,
+              state == .idle || state == .live || state == .timer,
+              let pending = pendingMeeting else { return }
+        pendingMeeting = nil
+        if pending.start > Date() { present(.meeting(pending.title, pending.start)) }
     }
     func updateDevice(_ device: Headset) {
         guard state == .notice, case .device(let previous) = notice, previous.connected,
@@ -261,6 +285,7 @@ final class IslandModel: ObservableObject {
         withAnimation(Motion.hover) { notice = .device(device) }
     }
     func clearDisabledAlerts() {
+        if !preferences.meetings { pendingMeeting = nil }
         if state == .open && page == .earphones && !preferences.headphones { dismiss() }
         objectWillChange.send()
         guard state == .notice else { return }
@@ -405,6 +430,7 @@ final class IslandModel: ObservableObject {
         state = destination
         defer {
             if pendingFinish && destination == closed { timerChanged(true) }
+            else if !wasOpen { flushPendingMeeting() }
         }
         if wasOpen {
             // Let the rows disappear first. A click during the fade cancels this
@@ -415,6 +441,7 @@ final class IslandModel: ObservableObject {
                 if model.state == .hud && model.hud.edge != 0 {
                     model.pulse(5 * model.hud.edge, animation: Motion.limit)
                 }
+                model.flushPendingMeeting()
             }
         } else if destination == .open {
             retraction?.cancel()
@@ -446,7 +473,7 @@ final class IslandModel: ObservableObject {
     }
 
     private func cancelMotion() {
-        [dismissal, retraction, recoil, timeout, tuckReset].forEach { $0?.cancel() }
+        [dismissal, retraction, recoil, timeout].forEach { $0?.cancel() }
         retraction = nil
     }
 

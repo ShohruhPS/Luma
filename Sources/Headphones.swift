@@ -1,6 +1,7 @@
 import AppKit
 import CoreAudio
 import IOBluetooth
+import ObjectiveC.runtime
 
 struct Headset: Equatable {
     enum Style { case classic, pro, modern, max, buds }
@@ -179,9 +180,17 @@ final class HeadphoneMonitor {
                   let name = device.name, let raw = device.addressString else { return nil }
             let address = raw.lowercased().filter(\.isHexDigit)
             guard address.count == 12 else { return nil }
-            // These optional getters vary across macOS versions.
+            // These optional getters vary across macOS versions. Verify arity
+            // and scalar/object return type before invoking KVC.
             func number(_ key: String) -> Int? {
-                guard device.responds(to: NSSelectorFromString(key)) else { return nil }
+                let selector = NSSelectorFromString(key)
+                guard device.responds(to: selector),
+                      let method = class_getInstanceMethod(type(of: device), selector),
+                      method_getNumberOfArguments(method) == 2 else { return nil }
+                // Only zero-argument integer and object getters can supply
+                // these values. The first type-encoding byte is the return type.
+                guard let type = method_getTypeEncoding(method),
+                      "cCsSiIlLqQB@".utf8.contains(UInt8(bitPattern: type.pointee)) else { return nil }
                 return (device.value(forKey: key) as? NSNumber)?.intValue
             }
             var style = Headset.classify(number("vendorID"), number("productID"))
@@ -212,14 +221,73 @@ final class HeadphoneMonitor {
         return result
     }
 
+    // Some headsets only publish a single charge through IOBluetooth. A
+    // long-lived device object can have an empty cache even after pairing.
+    // Only retry incomplete readings, in a short-lived copy with no UI.
+    nonisolated static let batteryArgument = "--earbud-battery-snapshot"
+    typealias BatterySnapshot = [String: [String: Int]]
+
+    nonisolated static func writeBatterySnapshot() {
+        var snapshot: BatterySnapshot = [:]
+        for device in bluetoothRecords() where device.connected {
+            guard let levels = device.headset?.levels, !levels.isEmpty else { continue }
+            snapshot[device.address] = Dictionary(uniqueKeysWithValues: levels)
+        }
+        if let data = try? JSONEncoder().encode(snapshot) {
+            try? FileHandle.standardOutput.write(contentsOf: data)
+        }
+    }
+
+    nonisolated static func freshBatteries(timeout: TimeInterval = 2.5) -> BatterySnapshot {
+        guard let executable = Bundle.main.executableURL,
+              FileManager.default.isExecutableFile(atPath: executable.path) else { return [:] }
+        let process = Process(), pipe = Pipe()
+        process.executableURL = executable
+        process.arguments = [batteryArgument]
+        process.qualityOfService = .utility
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return [:] }
+        let killer = DispatchWorkItem { [process] in
+            if process.isRunning { process.terminate() }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        killer.cancel()
+        guard process.terminationStatus == 0 else { return [:] }
+        return (try? JSONDecoder().decode(BatterySnapshot.self, from: data)) ?? [:]
+    }
+
+    nonisolated static func fillingMissingLevels(_ records: [Record],
+                                                read: () -> BatterySnapshot = { freshBatteries() }) -> [Record] {
+        var result = records
+        var snapshot: BatterySnapshot?
+        for (index, record) in records.enumerated() {
+            guard record.connected, record.earphones, !record.address.isEmpty,
+                  var item = record.headset, item.levels.isEmpty else { continue }
+            if snapshot == nil { snapshot = read() }
+            guard let levels = snapshot?[record.address] else { continue }
+            for label in ["L", "R", "Battery", "Case"] {
+                if let value = levels[label], (1...100).contains(value) {
+                    item.levels.append((label, value))
+                }
+            }
+            result[index] = Record(name: record.name, address: record.address, connected: true,
+                                   headset: item, earphones: true)
+        }
+        return result
+    }
+
     nonisolated static func report(routes: [String:String] = [:]) -> [Record]? {
         let native = bluetoothRecords()
         if !routes.isEmpty && routes.allSatisfy({ uid, name in
             guard let device = lookup(uid, name, native) else { return false }
             return !device.levels.isEmpty
         }) { return native }
-        guard let report = systemReport() else { return native.isEmpty ? nil : native }
-        return merged(report, with: native)
+        let report = systemReport()
+        guard report != nil || !native.isEmpty else { return nil }
+        return fillingMissingLevels(merged(report ?? [], with: native))
     }
 
     nonisolated private static func systemReport() -> [Record]? {

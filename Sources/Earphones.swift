@@ -8,6 +8,8 @@ final class EarphoneStore: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var error: String?
     private var checked = -Double.infinity
+    private var retriedMissing = false
+    private var changesDuringRefresh: [String: Headset] = [:]
     private var preferred: Headset?
     var current: Headset? { devices.first { $0.address == selected } ?? devices.first }
     private var visible = false
@@ -20,13 +22,19 @@ final class EarphoneStore: ObservableObject {
             select(preferred)
             self.preferred = nil
         }
-        if ProcessInfo.processInfo.systemUptime - checked > 6 { refresh() }
+        let missing = current.map { $0.connected && $0.levels.isEmpty } ?? false
+        let cooldown: TimeInterval = (missing && !retriedMissing) ? 1 : 6
+        if ProcessInfo.processInfo.systemUptime - checked > cooldown { refresh() }
     }
     func closed() { visible = false }
     func prefer(_ item: Headset) { preferred = item }
     func changed(_ item: Headset) {
         checked = -.infinity
-        guard !busy else { return }
+        retriedMissing = false
+        if busy {
+            if !item.address.isEmpty { changesDuringRefresh[item.address] = item }
+            return
+        }
         if !item.address.isEmpty, let index = devices.firstIndex(where: { $0.address == item.address }) {
             if devices[index] != item { devices[index] = item }
             if selected == item.address { error = nil }
@@ -63,29 +71,50 @@ final class EarphoneStore: ObservableObject {
         error = nil
         Task { [weak self] in
             let result = await Task.detached(priority:.userInitiated) {
-                if let item {
-                    let ok = Self.request(item)
-                    if ok { try? await Task.sleep(for:.milliseconds(650)) }
+                let ok = item.map(Self.request) ?? false
+                if ok { try? await Task.sleep(for:.milliseconds(650)) }
+                var list = HeadphoneMonitor.report().map(Self.list)
+                if ok, let item, let current = list?.first(where: { $0.address == item.address }),
+                   current.connected == item.connected, !item.connected {
+                    try? await Task.sleep(for: .milliseconds(650))
+                    list = HeadphoneMonitor.report().map(Self.list)
                 }
-                return HeadphoneMonitor.report().map(Self.list)
+                return list
             }.value
             self?.finish(result, after:item)
         }
     }
-    private func finish(_ result: [Headset]?, after item: Headset?) {
+    private func finish(_ snapshot: [Headset]?, after item: Headset?) {
+        let updates = changesDuringRefresh
+        changesDuringRefresh.removeAll()
         busy = false
         error = nil
-        guard let result else {
+        guard var result = snapshot else {
             devices = []
             error = "Bluetooth unavailable"
             return
         }
+        // An alert can receive the charge while the tab is loading its list.
+        // A slower snapshot must not discard that update or undo a disconnect.
+        for (address, var newer) in updates {
+            if let i = result.firstIndex(where: { $0.address == address }) {
+                if newer.connected && newer.levels.isEmpty && result[i].connected {
+                    newer.levels = result[i].levels
+                }
+                result[i] = newer
+            } else if newer.connected { result.insert(newer, at: 0) }
+        }
+        let previous = current
         if devices != result { devices = result }
         checked = ProcessInfo.processInfo.systemUptime
         if !result.contains(where: { $0.address == selected }) { selected = result.first?.address ?? "" }
-        if let item, let updated = result.first(where: { $0.address == item.address }),
-           updated.connected == item.connected {
-            error = item.connected ? "Couldn’t disconnect" : "Couldn’t connect"
+        let missing = current.map { $0.connected && $0.levels.isEmpty } ?? false
+        retriedMissing = missing && previous?.connected == true && previous?.levels.isEmpty == true && previous?.address == current?.address
+        if let item {
+            let updated = result.first(where: { $0.address == item.address })
+            if updated == nil || updated?.connected == item.connected {
+                error = item.connected ? "Couldn’t disconnect" : "Couldn’t connect"
+            }
         }
     }
     nonisolated private static func request(_ item: Headset) -> Bool {
@@ -100,6 +129,8 @@ final class EarphoneStore: ObservableObject {
     }
 
     #if DIAGNOSTICS
+    func simulateLoading() { busy = true }
     func simulate(_ items: [Headset], after item: Headset? = nil) { finish(items, after:item) }
+    var hasRetriedMissing: Bool { retriedMissing }
     #endif
 }

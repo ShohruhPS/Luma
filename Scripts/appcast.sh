@@ -11,6 +11,7 @@ test -s "$archive"
 # Isolate this version from other release assets. Generate the feed and both
 # signatures in one invocation so signing requires just one Keychain lookup.
 stage=$(mktemp -d "$dir/feed.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
 cp "$archive" "$stage/"
 "$SPARKLE_DIR/bin/generate_appcast" --account "$bundle.updates" --maximum-deltas 0 \
   --download-url-prefix "https://github.com/ShohruhPS/Luma/releases/download/v$version/" "$stage"
