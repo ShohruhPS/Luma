@@ -12,7 +12,7 @@ const island = one('#island');
 const toggle = one('.toggle');
 // Sample the native spring parameters once. CSS handles playback and reversals.
 if (CSS.supports('transition-timing-function', 'linear(0, 1)')) {
-  for (const [name, response, damping] of [['peek', .28, .66], ['open', .38, .68], ['close', .32, .78]]) {
+  for (const [name, response, damping] of [['peek', .28, .66], ['open', .36, .68], ['close', .32, .78]]) {
     const root = Math.sqrt(1 - damping ** 2);
     const samples = Array.from({length: 41}, (_, i) => {
       if (i === 40) return 1;
@@ -23,15 +23,51 @@ if (CSS.supports('transition-timing-function', 'linear(0, 1)')) {
   }
 }
 const texts = {
-  music: ['Now playing', 'Swipe across the track title or use the arrows to skip. Click the top edge to tuck the player away.', ''],
-  timer: ['A timer in reach', 'Set a countdown, then tuck it into your notch while you work.', '◷'],
-  buds: ['Switch earbuds', 'Check the charge of each earbud and the case when your device reports it. Click to reconnect a paired headset.', 'AirPods'],
-  tray: ['File Shelf & AirDrop', 'On your Mac, drag a file to the notch and choose Shelf or AirDrop. Drag it back out when you need it.', '3 files'],
-  power: ['Battery alerts', 'Plug in for a green charging alert. Unplug for an amber one. Get a heads-up at 15% and 10%.', '84%']
+  music: ['Now playing', 'Swipe across the track title or use the arrows to skip. Click the top edge to tuck the player away.'],
+  timer: ['A timer in reach', 'Pick a duration and press Start. Click the countdown in the notch to pause or cancel it.'],
+  buds: ['Switch earbuds', 'Swipe between AirPods and JBL earbuds or use the arrows. Try disconnecting and reconnecting a pair.'],
+  tray: ['File Shelf & AirDrop', 'On your Mac, drag a file to the notch and choose Shelf or AirDrop. Drag it back out when you need it.'],
+  power: ['Battery alerts', 'Plug in for a green charging alert. Unplug for an amber one. Get a heads-up at 15% and 10%.']
 };
+const desktop = one('.desktop');
+const screenDemo = one('.screen');
+const zoom = one('#zoom');
+let zoomed = false, manualZoom = false;
+function fitDesktop() {
+  const scale = screenDemo.clientWidth / desktop.offsetWidth;
+  // Zoom the entire desktop around the camera. Leave space below for the demo controls.
+  const closeup = Math.min(1.65, screenDemo.clientWidth / 356, (screenDemo.clientHeight - 50) / 191);
+  desktop.style.setProperty('--scale', zoomed ? Math.max(scale, closeup) : scale);
+}
+function revealScreen() {
+  if (screenDemo.getBoundingClientRect().top < 0) {
+    screenDemo.scrollIntoView({block:'start',behavior:reduced.matches ? 'instant' : 'smooth'});
+  }
+}
+function setZoom(value) {
+  zoomed = value;
+  zoom.setAttribute('aria-pressed', String(value));
+  one('#zoom span').textContent = value ? 'Full display' : 'Zoom in';
+  fitDesktop();
+}
+zoom.onclick = () => {
+  manualZoom = true;
+  clearTimeout(leave);
+  setZoom(!zoomed);
+  revealScreen();
+};
+fitDesktop();
+new ResizeObserver(fitDesktop).observe(screenDemo);
+
+let closing;
 function expand(open) {
   clearTimeout(leave);
+  clearTimeout(closing);
+  const closingNow = !open && !island.classList.contains('compact');
+  island.classList.toggle('closing', closingNow);
+  if (closingNow) closing = setTimeout(() => island.classList.remove('closing'), 130);
   island.classList.toggle('compact', !open);
+  island.classList.remove('peek');
   one('.panel:not([hidden])').inert = !open;
   toggle.setAttribute('aria-expanded', String(open));
   toggle.title = open ? 'Collapse notch' : 'Expand notch';
@@ -40,22 +76,41 @@ function expand(open) {
 }
 function choose(mode) {
   resetPreview();
+  revealScreen();
   island.dataset.mode = mode;
   all('.panel').forEach(el => el.hidden = el.id !== mode + '-panel');
   all('.chooser button').forEach(btn => btn.setAttribute('aria-pressed',String(btn.dataset.mode === mode)));
-  const [heading, copy, glyph] = texts[mode];
+  const [heading, copy] = texts[mode];
   one('.description h2').textContent = heading;
   one('.description p').textContent = copy;
-  one('#tiny-state').textContent = glyph;
-  one('.toggle use').setAttribute('href', '#' + mode);
-  expand(true);
+  one('.spotify').hidden = mode !== 'music';
+  expand(mode !== 'power');
 }
 all('.chooser button, [data-jump]').forEach(btn => {
-  btn.onclick = () => choose(btn.dataset.mode || btn.dataset.jump);
+  btn.onclick = () => {
+    if (!manualZoom && screenDemo.clientWidth < 900) setZoom(true);
+    choose(btn.dataset.mode || btn.dataset.jump);
+    if (btn.dataset.jump && btn.matches(':focus-visible')) toggle.focus({preventScroll:true});
+  };
 });
-toggle.onclick = () => expand(island.classList.contains('compact'));
-one('.screen').onclick = e => { if (!island.contains(e.target) && !tour.contains(e.target)) expand(false); };
-island.onkeydown = e => { if (e.key === 'Escape') { expand(false); toggle.focus(); } };
+toggle.onclick = () => {
+  if (!island.classList.contains('compact')) return expand(false);
+  if (!manualZoom && screenDemo.clientWidth < 900) setZoom(true);
+  choose(remaining !== null ? 'timer' : 'music');
+};
+screenDemo.onclick = e => {
+  if (island.contains(e.target) || e.target.closest('.demo-tools')) return;
+  if (island.dataset.mode === 'power') choose('music');
+  expand(false);
+};
+island.onkeydown = e => {
+  if (e.key === 'Escape') { expand(false); toggle.focus(); }
+  if (island.dataset.mode === 'buds' && !island.classList.contains('compact') &&
+      ['ArrowLeft','ArrowRight'].includes(e.key)) {
+    e.preventDefault();
+    cycle(e.key === 'ArrowRight' ? 1 : -1);
+  }
+};
 const tracks = [
   ['Let It Happen',467],
   ['Nangs',107],
@@ -94,57 +149,124 @@ one('#playback').onclick = e => {
 range.oninput = () => { position = Number(range.value); anchor = Date.now(); render(); };
 let minutes = 25, remaining = null, end = null, wake;
 function adjust(n) {
-  minutes = Math.min(99, Math.max(1, minutes + n));
+  minutes = Math.min(10080, Math.max(1, minutes + n));
   render();
 }
 one('#minus').onclick = () => adjust(-1);
 one('#plus').onclick = () => adjust(1);
+all('#presets button').forEach(btn => btn.onclick = () => {
+  minutes = parseInt(btn.textContent, 10);
+  render();
+});
 one('#reset').onclick = () => { remaining = end = null; render(); };
 one('#start').onclick = () => {
   if (end) {
     remaining = Math.max(0,Math.ceil((end-Date.now())/1000));
     end = null;
   } else {
-    end = Date.now() + (remaining || minutes*60)*1000;
+    const starting = remaining === null;
+    remaining ??= minutes * 60;
+    end = Date.now() + remaining*1000;
+    if (starting) return expand(false);
   }
   render();
 };
-one('#connect').onclick = e => {
-  const connecting = e.currentTarget.textContent === 'Connect';
-  e.currentTarget.textContent = connecting ? 'Disconnect' : 'Connect';
-  one('#levels').textContent = connecting ? 'L 98%   R 100%   Case 74%' : 'Disconnected';
-  one('.pair').style.opacity = connecting ? '1' : '.7';
+
+const devices = [
+  {name:'AirPods (2nd gen)', style:'classic', levels:{L:98, R:100, Case:74}, connected:true},
+  {name:'JBL TUNE115TWS', style:'generic', levels:{Battery:70}, connected:true},
+  {name:'AirPods Pro', style:'pro', levels:{L:86, R:84, Case:57}, connected:true}
+];
+let deviceIndex = 0;
+function showDevice() {
+  const device = devices[deviceIndex];
+  one('#counter').textContent = (deviceIndex + 1) + '/' + devices.length;
+  one('#device-name').textContent = device.name;
+  one('#buds-panel').classList.toggle('disconnected', !device.connected);
+  const pair = one('.pair');
+  if (!pair.classList.contains(device.style)) {
+    pair.className = 'pair ' + device.style;
+    pair.replaceChildren(document.createElement('i'), document.createElement('i'));
+  }
+  one('#connect').textContent = device.connected ? 'Disconnect' : 'Connect';
+  const levels = one('#levels');
+  levels.textContent = device.connected ? '' : 'Disconnected';
+  if (!device.connected) return;
+  for (const [label, value] of Object.entries(device.levels)) {
+    const group = document.createElement('span');
+    const title = document.createElement('small');
+    if (label === 'Battery') {
+      levels.append('Connected');
+      title.className = 'battery';
+      title.setAttribute('role', 'img');
+      title.setAttribute('aria-label', 'Battery');
+    } else title.textContent = label;
+    group.append(title, value + '%');
+    levels.append(group);
+  }
+}
+function cycle(step) {
+  deviceIndex = (deviceIndex + devices.length + step) % devices.length;
+  showDevice();
+  if (!reduced.matches) {
+    const row = one('.accessory');
+    row.getAnimations().forEach(animation => animation.cancel());
+    row.animate([{opacity:0,transform:'scale(.93)'},{opacity:1,transform:'scale(1)'}],
+      {duration:240,easing:'cubic-bezier(.2,1.24,.4,1)'});
+  }
+}
+one('#ear-prev').onclick = () => cycle(-1);
+one('#ear-next').onclick = () => cycle(1);
+one('#connect').onclick = () => {
+  devices[deviceIndex].connected = !devices[deviceIndex].connected;
+  showDevice();
 };
+one('#settings').onclick = () => {
+  one('.description p').textContent = 'In Luma, the gear opens System Settings → Bluetooth. This preview uses sample devices only.';
+};
+one('#clear').onclick = () => choose('music');
+one('#share').onclick = () => {
+  one('.description p').textContent = 'In Luma, AirDrop All opens the Mac sharing window for these three files. The demo keeps them here.';
+};
+showDevice();
+
 function render() {
   clearTimeout(wake);
   if (document.hidden || !inView) return;
   const mode = island.dataset.mode;
-  if (mode === 'music' && !island.classList.contains('compact')) {
+  const compact = island.classList.contains('compact');
+  if (end) {
+    remaining = Math.max(0, Math.ceil((end-Date.now())/1000));
+    if (!remaining) remaining = end = null;
+  }
+  const active = remaining !== null;
+  island.classList.toggle('countdown',active);
+  one('.wings').hidden = !compact || !active || mode === 'power';
+  if (active) {
+    one('.wings use').setAttribute('href', end ? '#timer' : '#pause');
+    one('#tiny-state').textContent = stamp(remaining);
+  }
+  if (mode === 'music' && !compact) {
     const time = elapsed();
     if (time >= Number(range.max)) return change(1);
     range.value = time;
     range.style.setProperty('--pos',100*time/Number(range.max) + '%');
     one('#time').textContent = stamp(time);
     one('#left').textContent = '−' + stamp(range.max-time);
-    if (playing) wake = setTimeout(render,1000);
   } else if (mode === 'timer') {
-    if (end) {
-      remaining = Math.max(0, Math.ceil((end-Date.now())/1000));
-      if (remaining === 0) end = null;
-    }
-    const value = remaining == null ? minutes + ' min' : stamp(remaining);
-    one('#clock').textContent = value;
-    one('#tiny-state').textContent = value;
-    one('#start').textContent = end ? 'Pause' : remaining ? 'Resume' : 'Start';
-    one('#minus').disabled = remaining !== null || minutes === 1;
-    one('#plus').disabled = remaining !== null || minutes === 99;
-    if (end) wake = setTimeout(render,1000);
+    one('#clock').textContent = active ? stamp(remaining) : minutes + ' min';
+    one('#start').textContent = end ? 'Pause' : active ? 'Resume' : 'Start';
+    one('#reset').hidden = !active;
+    one('#presets').hidden = one('#minus').hidden = one('#plus').hidden = active;
+    one('#minus').disabled = minutes === 1;
+    one('#plus').disabled = minutes === 10080;
+    all('#presets button').forEach(btn => btn.setAttribute('aria-pressed',String(btn.textContent === minutes+'m')));
   }
+  if (end || (mode === 'music' && !compact && playing)) wake = setTimeout(render,1000);
 }
 // Demonstrate the same gestures the visitor can perform on this player.
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const tour = one('#tour');
-const screenDemo = one('.screen');
 let inView = false, automatic = !reduced.matches, stepIndex = 0, cue, leave;
 const steps = [
   ['approach', 'Hover to peek', 850],
@@ -188,6 +310,7 @@ function setTour(enabled) {
   one('#tour use').setAttribute('href',enabled ? '#pause' : '#play');
   one('#tour span').textContent = enabled ? 'Hover to peek' : 'Play demo';
   if (enabled) {
+    remaining = end = null;
     resetPreview();
     if (island.dataset.mode !== 'music') choose('music');
     if (!playing) one('#playback').click();
@@ -202,14 +325,18 @@ one('#features').addEventListener('focusin', takeOver);
 one('#features').addEventListener('keydown', takeOver, true);
 island.onpointerenter = e => {
   clearTimeout(leave);
-  if (e.pointerType === 'mouse') takeOver(e);
+  if (e.pointerType === 'mouse') {
+    takeOver(e);
+    if (island.matches('.compact:not(.countdown,[data-mode=power])')) island.classList.add('peek');
+  }
 };
 island.onpointerleave = e => {
-  if (e.pointerType === 'mouse' && !automatic && !e.buttons && !island.querySelector(':focus-visible')) {
+  island.classList.remove('peek');
+  if (e.pointerType === 'mouse' && !automatic && !island.classList.contains('compact') && !e.buttons && !island.querySelector(':focus-visible')) {
     leave = setTimeout(() => expand(false), 180);
   }
 };
-tour.onclick = () => setTour(!automatic);
+tour.onclick = () => { revealScreen(); setTour(!automatic); };
 function motionPreference() {
   tour.hidden = reduced.matches;
   if (reduced.matches) {
@@ -288,6 +415,7 @@ one('#glow').onclick = e => {
 };
 one('#lock-demo').onclick = e => {
   resetPreview();
+  revealScreen();
   clearTimeout(leave);
   e.currentTarget.disabled = true;
   island.inert = true;
@@ -298,6 +426,7 @@ one('#lock-demo').onclick = e => {
 one('#fullscreen-demo').onclick = e => {
   const enable = !screenDemo.classList.contains('cinema');
   resetPreview();
+  revealScreen();
   if (!enable) return;
   clearTimeout(leave);
   screenDemo.classList.add('cinema');
@@ -305,20 +434,42 @@ one('#fullscreen-demo').onclick = e => {
   e.currentTarget.setAttribute('aria-pressed','true');
   e.currentTarget.textContent = 'Exit full screen';
 };
+// Consume horizontal gestures only. A vertical scroll still moves the page.
+function swipeAction() {
+  if (island.classList.contains('compact')) return null;
+  if (island.dataset.mode === 'music') return change;
+  if (island.dataset.mode === 'buds') return cycle;
+  return null;
+}
 let swipeStart;
 island.addEventListener('pointerdown', e => {
-  if (e.isPrimary && !e.target.closest('input, button, a') && island.dataset.mode === 'music') {
-    swipeStart = {id:e.pointerId, x:e.clientX, y:e.clientY};
+  const action = swipeAction();
+  if (action && e.isPrimary && !e.target.closest('input, button, a')) {
+    swipeStart = {id:e.pointerId, x:e.clientX, y:e.clientY, action};
     island.setPointerCapture(e.pointerId);
   }
 });
-island.addEventListener('pointercancel', () => swipeStart = null);
+island.addEventListener('lostpointercapture', () => swipeStart = null);
 island.addEventListener('pointerup', e => {
   if (swipeStart?.id !== e.pointerId) return;
   const dx = e.clientX - swipeStart.x, dy = e.clientY - swipeStart.y;
+  if (Math.abs(dx) > 28 && Math.abs(dx) > Math.abs(dy)*1.6) swipeStart.action(dx < 0 ? 1 : -1);
   swipeStart = null;
-  if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy)*1.6) change(dx < 0 ? 1 : -1);
 });
+let travel = 0, wheelTime = 0, advanced = false;
+island.addEventListener('wheel', e => {
+  const action = swipeAction();
+  if (!action || e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY)*1.6) return;
+  e.preventDefault();
+  takeOver(e);
+  if (e.timeStamp - wheelTime > 200) { travel = 0; advanced = false; }
+  wheelTime = e.timeStamp;
+  travel += e.deltaX * (e.deltaMode === 1 ? 16 : 1);
+  if (!advanced && Math.abs(travel) >= 34) {
+    advanced = true;
+    action(travel > 0 ? 1 : -1);
+  }
+}, {passive:false});
 all('.ideas button').forEach(button => button.onclick = () => {
   const idea = 'Feature request — ' + button.textContent;
   if (!message.value.includes(idea)) message.value = (message.value.trimEnd() + '\n' + idea).trim().slice(0,1200);

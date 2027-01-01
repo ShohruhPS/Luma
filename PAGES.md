@@ -43,3 +43,14 @@ Publish and verify the new DMG first. Update the version in the release link, bo
 The music example references [Currents by Tame Impala](https://open.spotify.com/album/79dL7FLiJFOO0EoehUHQBv). The preview uses album artwork from Now Playing and the Spotify app icon. No music is included. Spotify, Apple, AirPods and GitHub marks and the album artwork belong to their respective owners. Those third-party assets are excluded from the code license. Luma is independent of Spotify and Apple.
 
 The desktop background is an original AI-generated illustration for this preview. The Luma icon and earbud renderings come from the native app.
+
+## Demo geometry
+
+The full display uses a 1470 × 956 MacBook layout with a 179 × 32 camera cutout. The zoom control scales the desktop, menu, and notch together. The interactive panels use browser controls with sample data. To refresh the outlines and media positions after changing the Swift views, run these commands on macOS from the repository root.
+
+```sh
+mkdir -p .build
+swiftc Sources/NotchShape.swift Sources/NotchGeometry.swift Sources/MediaLayout.swift Scripts/DemoGeometry.swift -o .build/demo-geometry
+.build/demo-geometry > website/notch.css
+cmp Assets/Earbuds.png website/earbuds.png
+```
