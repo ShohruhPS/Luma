@@ -23,9 +23,15 @@ extension Diagnostics {
             control.testPointer = p
             control.route()
         }
-        point(inside)
-        await wait(0.07)
+        // Exercise actual window dispatch with no movement after the press.
+        let upperEdge = CGPoint(x: frame.midX, y: frame.maxY)
+        point(upperEdge)
+        await wait(0.26)
+        precondition(model.inside && !control.panel.ignoresMouseEvents)
         click(control)
+        await wait(0.6)
+        precondition(model.inside && model.state == .open)
+        checkSize(control, geometry.open)
         point(outside)
         await wait(0.28)
         precondition(model.state == .open && !model.inside)
@@ -60,6 +66,35 @@ extension Diagnostics {
         await wait(0.6)
         checkSize(control, geometry.cutout)
         precondition(control.panel.frame == frame)
+        // AppKit may dispatch a press after the pointer has already reached the
+        // bottom controls. Honor the press but leave transparent pixels clickable.
+        let destination = CGPoint(x: frame.midX, y: frame.maxY - geometry.open.height + 22)
+        point(inside)
+        await wait(0.07)
+        control.testPointer = destination
+        let queued = NSEvent.mouseEvent(with: .leftMouseDown, location: control.panel.convertPoint(fromScreen: inside),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: control.panel.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        NSApp.sendEvent(queued)
+        precondition(model.state == .open && control.panel.ignoresMouseEvents)
+        await wait(0.55)
+        precondition(model.state == .open && model.inside && !control.panel.ignoresMouseEvents)
+        checkSize(control, geometry.open)
+        point(outside)
+        await wait(0.65)
+        precondition(model.state == .idle && control.panel.ignoresMouseEvents)
+        precondition(!control.openAtPress(outside))
+        point(inside)
+        precondition(control.openAtPress(inside))
+        precondition(!control.openAtPress(inside))
+        control.workspaceChanged(space: false)
+        await wait(0.55)
+        precondition(model.state == .open && model.inside)
+        checkSize(control, geometry.open)
+        point(outside)
+        await wait(0.65)
+        precondition(model.state == .idle && control.panel.frame == frame)
+        print("Click passed: stationary top edge, movement ahead of spring, global fallback, activation and pass-through")
         defaults.set(999.0, forKey: "minimizeDelay")
         precondition(Preferences(defaults: defaults).minimizeDelay == Motion.grace)
         print("Delay passed: default, saved, re-entry, timeout, outside click, immediate, lost mouse-up, bounds")

@@ -45,6 +45,7 @@ final class IslandModel: ObservableObject {
     @Published private(set) var notice: Notice?
     private(set) var noticeID = 0
     private var pendingMeeting: (title: String, start: Date)?
+    private var pendingFocus: (notice: Notice, expires: ContinuousClock.Instant)?
     var canBrowse: Bool { timer.active || preferences.headphones || preferences.media || (preferences.shelf && shelf.hasItems) }
     var hasPages: Bool { state == .open && (page == .music || page == .files) && preferences.media && shelf.hasItems && track.playing }
     @Published private(set) var state = IslandState.idle
@@ -168,7 +169,7 @@ final class IslandModel: ObservableObject {
         state = closed
         if state == .live || state == .timer { morph(animation: Motion.reveal) }
         else { onPresentationChange?() }
-        flushPendingMeeting()
+        flushPendingAlerts()
     }
 
     func tuckForSwitch() {
@@ -204,7 +205,7 @@ final class IslandModel: ObservableObject {
             timeout?.cancel()
             state = closed
             if !canBrowse { morph(animation: Motion.collapse) }
-            flushPendingMeeting()
+            flushPendingAlerts()
         }
         guard state != .hud, !dropping, canBrowse || state == .open else { return }
         if state == .open {
@@ -226,9 +227,11 @@ final class IslandModel: ObservableObject {
         if retraction == nil { morph(animation: over ? openAnimation : Motion.collapse) }
     }
 
-    func expand() {
+    func expand(fromPointer: Bool = false) {
         guard canBrowse, !switchingSpace, state == .idle || state == .live || state == .battery || state == .timer || state == .notice else { return }
         timeout?.cancel()
+        // Commit a real press before a queued hover update or app activation.
+        if fromPointer { inside = true }
         if state == .notice, case .device(let device) = notice, preferences.headphones {
             preferences.earphones.prefer(device)
             page = .earphones
@@ -256,10 +259,19 @@ final class IslandModel: ObservableObject {
         }
     }
     func present(_ value: Notice) {
+        if case .focus = value {
+            pendingFocus = nil
+            guard preferences.focus else { return }
+        }
         guard !switchingSpace, state != .open,
               value == .finished || (state != .hud && state != .battery) else {
-            if case .meeting(let title, let start) = value, preferences.meetings, start > Date() {
+            switch value {
+            case .meeting(let title, let start) where preferences.meetings && start > Date():
                 pendingMeeting = (title, start)
+            case .focus:
+                // Only the most recent change matters after a brief interruption.
+                pendingFocus = (value, .now.advanced(by: .seconds(4)))
+            default: break
             }
             return
         }
@@ -271,12 +283,19 @@ final class IslandModel: ObservableObject {
         timeout?.cancel()
         timeout = after(3.1) { $0.move(to: $0.closed) }
     }
-    private func flushPendingMeeting() {
-        guard !switchingSpace, preferences.meetings,
-              state == .idle || state == .live || state == .timer,
-              let pending = pendingMeeting else { return }
-        pendingMeeting = nil
-        if pending.start > Date() { present(.meeting(pending.title, pending.start)) }
+    private func flushPendingAlerts() {
+        guard !switchingSpace, state == .idle || state == .live || state == .timer else { return }
+        if let pending = pendingMeeting {
+            pendingMeeting = nil
+            if preferences.meetings, pending.start > Date() {
+                present(.meeting(pending.title, pending.start))
+                return
+            }
+        }
+        if let pending = pendingFocus {
+            pendingFocus = nil
+            if pending.expires > .now { present(pending.notice) }
+        }
     }
     func updateDevice(_ device: Headset) {
         guard state == .notice, case .device(let previous) = notice, previous.connected,
@@ -286,6 +305,7 @@ final class IslandModel: ObservableObject {
     }
     func clearDisabledAlerts() {
         if !preferences.meetings { pendingMeeting = nil }
+        if !preferences.focus { pendingFocus = nil }
         if state == .open && page == .earphones && !preferences.headphones { dismiss() }
         objectWillChange.send()
         guard state == .notice else { return }
@@ -430,7 +450,7 @@ final class IslandModel: ObservableObject {
         state = destination
         defer {
             if pendingFinish && destination == closed { timerChanged(true) }
-            else if !wasOpen { flushPendingMeeting() }
+            else if !wasOpen { flushPendingAlerts() }
         }
         if wasOpen {
             // Let the rows disappear first. A click during the fade cancels this
@@ -441,7 +461,7 @@ final class IslandModel: ObservableObject {
                 if model.state == .hud && model.hud.edge != 0 {
                     model.pulse(5 * model.hud.edge, animation: Motion.limit)
                 }
-                model.flushPendingMeeting()
+                model.flushPendingAlerts()
             }
         } else if destination == .open {
             retraction?.cancel()

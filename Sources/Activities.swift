@@ -73,16 +73,21 @@ final class Countdown: ObservableObject {
 @MainActor
 final class FocusChanges {
     private var observers: [NSObjectProtocol] = []
+    private var stream: FocusStream?
     private var pending: Task<Void,Never>?
-    private var hint: Bool?
     private var last: Bool?
     private var lastTime = -Double.infinity
+    private var generation = 0
     private var receive: ((Notice) -> Void)?
 
     func start(_ receive: @escaping (Notice) -> Void) {
         stop()
         self.receive = receive
-        last = status()
+        let token = generation
+        stream = FocusStream { [weak self] enabled in
+            guard let self, self.generation == token else { return }
+            self.received(enabled)
+        }
         for name in ["_NSDoNotDisturbEnabledNotification","_NSDoNotDisturbDisabledNotification",
                      "com.apple.donotdisturb.state.changed",
                      "com.apple.notificationcenterui.dnd","com.apple.donotdisturb.mode.changed"] {
@@ -92,7 +97,10 @@ final class FocusChanges {
                     let value = (info?["enabled"] ?? info?["isEnabled"] ?? info?["isActive"] ?? info?["state"]) as? Bool
                     let flag: Bool? = name == "_NSDoNotDisturbEnabledNotification" ? true :
                                       name == "_NSDoNotDisturbDisabledNotification" ? false : nil
-                    MainActor.assumeIsolated { self?.received(value ?? flag) }
+                    MainActor.assumeIsolated {
+                        guard let self, self.generation == token else { return }
+                        self.received(value ?? flag)
+                    }
                 })
         }
     }
@@ -102,23 +110,35 @@ final class FocusChanges {
         return center.focusStatus.isFocused
     }
     func received(_ value: Bool?) {
-        if let value { hint = value }
+        guard receive != nil else { return }
         pending?.cancel()
+        if let value {
+            publish(value)
+            return
+        }
+        // Give a state-bearing signal precedence over a generic change hint.
         pending = Task { [weak self] in
-            do { try await Task.sleep(for:.milliseconds(180)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
             guard let self, !Task.isCancelled else { return }
-            let current = self.hint ?? self.status()
-            self.hint = nil
-            let now = ProcessInfo.processInfo.systemUptime
-            guard current != self.last || now - self.lastTime > 1.2 else { return }
-            self.lastTime = now
-            self.last = current
-            self.receive?(.focus(current))
+            self.publish(self.status())
         }
     }
+
+    private func publish(_ value: Bool?) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastTime < 1.2, value == nil || value == last { return }
+        lastTime = now
+        last = value
+        receive?(.focus(value))
+    }
+
     func stop() {
+        generation &+= 1
+        stream = nil
         pending?.cancel()
-        hint = nil
+        pending = nil
+        last = nil
+        lastTime = -Double.infinity
         observers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
         observers.removeAll()
         receive = nil

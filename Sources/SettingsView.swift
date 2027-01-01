@@ -130,6 +130,10 @@ struct SettingsView: View {
                     Toggle("Volume and brightness", isOn: $options.hud)
                     Toggle("Bluetooth earphones", isOn:$options.headphones)
                     Toggle("Focus changes", isOn:$options.focus)
+                    if options.focus {
+                        Text("Shows Focus on or off using live macOS Focus log events. Luma keeps no history.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Toggle("Calendar & upcoming meetings", isOn:Binding(get: { options.meetings }, set: { value in
                         if !value { options.meetings = false; denied = false; return }
                         requesting = true

@@ -32,6 +32,12 @@ enum Diagnostics {
         print("Cutout",g.cutout,"frame",g.frame,"HUD sources",app.hud.available)
         print("Trackpad connected", SpaceSwipeSource.shared.connected)
         testLogic(g)
+        if ProcessInfo.processInfo.environment["LUMA_FOCUS"] == "1" {
+            app.sleep()
+            await checkFocus(g)
+            NSApp.terminate(nil)
+            return
+        }
         if ProcessInfo.processInfo.environment["LUMA_RELEASE"] == "1" {
             let generation = app.media.streamGeneration
             let previous = app.panel(for: g)
@@ -352,14 +358,14 @@ enum Diagnostics {
         precondition(abs(rect.width-size.width) < 0.5 && abs(rect.height-size.height) < 0.5)
     }
     static func click(_ control: NotchPanelController, outside: Bool = false) {
-        // Pass through the same local mouse-down handler, without injecting system clicks.
-        let event = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero,
+        let location = control.panel.convertPoint(fromScreen: control.testPointer ?? NSEvent.mouseLocation)
+        let event = NSEvent.mouseEvent(with: .leftMouseDown, location: location,
             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: outside ? 0 : control.panel.windowNumber, context: nil,
             eventNumber: 0, clickCount: 1, pressure: 1)!
         let taps = control.model.feedbackLog.count
-        let result = control.handle(event)
-        precondition((result != nil) == outside)
+        if outside { precondition(control.handle(event) != nil) }
+        else { NSApp.sendEvent(event) }
         precondition(control.model.feedbackLog.count == taps, "Click added a haptic")
     }
     static func checkRouting(_ control: NotchPanelController) async {

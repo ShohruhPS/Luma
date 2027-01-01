@@ -3,6 +3,15 @@
 import SwiftUI
 
 final class OverlayPanel: NSPanel {
+    weak var controller: NotchPanelController?
+
+    // Dispatch the opening press as a window event. Swallowing it in a local
+    // event monitor can leave the app waiting for another event before drawing.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, let controller, controller.handle(event) == nil { return }
+        super.sendEvent(event)
+    }
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
@@ -57,7 +66,7 @@ final class IslandHost: NSHostingView<NotchView> {
 
 @MainActor
 final class NotchPanelController {
-    let panel: NSPanel
+    let panel: OverlayPanel
     let model: IslandModel
     private var host: IslandHost?
     private(set) var suppressed = false
@@ -74,6 +83,7 @@ final class NotchPanelController {
     private(set) var receivingFiles = false
     private var swipe = Swipe()
     private var entered = false
+    private var openingUntil = -Double.infinity
     private var gestureHeld = false
     private enum Transition {
         case waitingForSpace, waitingForApp, spaceArrived, suppressed
@@ -130,6 +140,7 @@ final class NotchPanelController {
         hitBounds = path.boundingRect
         panel = OverlayPanel(contentRect: geometry.frame, styleMask: [.borderless, .nonactivatingPanel],
                              backing: .buffered, defer: false)
+        panel.controller = self
         panel.isOpaque = false
         panel.isMovable = false
         panel.backgroundColor = .clear
@@ -198,8 +209,13 @@ final class NotchPanelController {
                 if event.type.isButtonDown { self.lastPointerPress = event.timestamp }
                 self.drag = false
                 if self.receivingFiles { self.endDrop() }
+                // WindowServer can route a fast click to the menu bar before
+                // the pass-through flag from the preceding movement takes effect.
+                if event.type == .leftMouseDown, let point = event.cgEvent?.location,
+                   let top = NSScreen.screens.first?.frame.maxY,
+                   self.openAtPress(CGPoint(x: point.x, y: top - point.y)) { return }
                 self.route()
-                if event.type.isButtonDown && !self.entered {
+                if event.type.isButtonDown && (!self.entered || self.panel.ignoresMouseEvents) {
                     if event.type == .leftMouseDown && self.watchingForSwitch &&
                        ProcessInfo.processInfo.systemUptime - self.lastActivation > 0.25,
                        TabSwitch.inTabStrip(NSEvent.mouseLocation) {
@@ -213,6 +229,7 @@ final class NotchPanelController {
                 #if DIAGNOSTICS
                 if self.testPointer != nil { return event }
                 #endif
+                if event.type == .leftMouseDown && event.window === self.panel { return event }
                 return self.handle(event)
             }) { monitors.append(local) }
         observeSwitches()
@@ -635,12 +652,17 @@ final class NotchPanelController {
         valid && !suppressed && hitBounds.contains(point) && path.contains(point)
     }
 
+    private func localPoint(_ location: CGPoint) -> CGPoint {
+        let frame = model.geometry.frame
+        return CGPoint(x: location.x - frame.minX, y: frame.maxY - location.y)
+    }
+
     @discardableResult
     func syncHitRegion(at location: CGPoint) -> Bool {
         // Warm the host on approach. Once mounted, only the live bounds need
         // further work unless the pointer was inside and owes us an exit.
         let frame = model.geometry.frame
-        let local = CGPoint(x: location.x - frame.minX, y: frame.maxY - location.y)
+        let local = localPoint(location)
         if host == nil && CGRect(origin: .zero, size: frame.size).contains(local) { mount() }
         if !entered && !hitBounds.contains(local) {
             #if DIAGNOSTICS
@@ -659,17 +681,43 @@ final class NotchPanelController {
     var testRoutingOnly = false
     #endif
 
+    private var pointerLocation: CGPoint {
+        #if DIAGNOSTICS
+        if let testPointer { return testPointer }
+        #endif
+        return NSEvent.mouseLocation
+    }
+
+    // Use the event's original coordinates, even if the pointer has already
+    // moved toward a control by the time AppKit dispatches the press.
+    func openAtPress(_ point: CGPoint) -> Bool {
+        guard valid, !suppressed, !receivingFiles, !model.switchingSpace,
+              model.canBrowse, model.state != .open, model.state != .hud,
+              contains(localPoint(point)) else { return false }
+        drag = false
+        entered = true
+        openingUntil = ProcessInfo.processInfo.systemUptime + 0.28
+        model.expand(fromPointer: true)
+        route()
+        return true
+    }
+
     func route() {
         guard valid, !suppressed, !drag, !receivingFiles, !model.switchingSpace else { return }
+        let point = pointerLocation
+        let over = syncHitRegion(at: point)
         #if DIAGNOSTICS
-        let over = syncHitRegion(at: testPointer ?? NSEvent.mouseLocation)
         if testRoutingOnly { return }
-        #else
-        let over = syncHitRegion(at: NSEvent.mouseLocation)
         #endif
         guard over != entered else { return }
-        entered = over
         let now = ProcessInfo.processInfo.systemUptime
+        // The cursor can outrun the opening spring on its way to the controls.
+        // Delay only the exit, never capture clicks beyond the live path.
+        if !over, model.state == .open, now < openingUntil,
+           model.shape.path(in: CGRect(origin: .zero, size: NotchGeometry.canvas)).contains(localPoint(point)) {
+            return
+        }
+        entered = over
         let reveal = now < revealEnds
         let midReveal = reveal && over && now - lastSpaceReturn > 0.02
         // A stationary pointer can cross an animated edge during a SwiftUI render pass.
@@ -682,15 +730,16 @@ final class NotchPanelController {
     func handle(_ event: NSEvent) -> NSEvent? {
         if event.type.isButtonDown { lastPointerPress = event.timestamp }
         if event.type == .leftMouseUp || event.type == .mouseMoved || event.type.isButtonDown { drag = false }
+        if event.type == .leftMouseDown, event.window === panel,
+           openAtPress(panel.convertPoint(toScreen: event.locationInWindow)) { return nil }
         route()
-        guard event.window === panel, entered else {
+        guard event.window === panel, entered, !panel.ignoresMouseEvents else {
             if event.type.isButtonDown { model.dismiss() }
             return event
         }
         switch event.type {
         case .leftMouseDown:
-            if model.canBrowse, model.state == .live || model.state == .idle || model.state == .battery || model.state == .timer || model.state == .notice { model.expand(); return nil }
-            drag = true
+            drag = model.state == .open
         case .scrollWheel:
             guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { break }
             if let delta = swipe.add(x: event.scrollingDeltaX, y: event.scrollingDeltaY,
@@ -717,6 +766,7 @@ final class NotchPanelController {
         removeInput()
         model.invalidate()
         host?.unregisterDraggedTypes()
+        panel.controller = nil
         host?.controller = nil
         host = nil
         panel.orderOut(nil)
